@@ -45,7 +45,8 @@ import { withNotice } from "@/lib/notices";
 import { canAddActiveUser, defaultIncludedUserLimit, resolveIncludedUserLimit } from "@/lib/plans";
 import { prisma } from "@/lib/prisma";
 import { generateClientStatusToken } from "@/lib/status-links";
-import { saveUploadedFile, validateUploadFile } from "@/lib/storage";
+import { parseStoredExtraction, policyWriteFromFields, textFields } from "@/lib/policy-details";
+import { resolveStoredUploadPath, saveUploadedFile, storedUploadExists, validateUploadFile } from "@/lib/storage";
 import { clearAdminWorkspaceOverride, getAdminWorkspaceOverrideId, setAdminWorkspaceOverride } from "@/lib/session";
 import {
   evaluateWorkspaceRemoval,
@@ -91,6 +92,7 @@ const leadSchema = z.object({
 const claimSchema = z.object({
   firstName: requiredText,
   lastName: requiredText,
+  company: optionalText,
   email: optionalText,
   phone: optionalText,
   address1: requiredText,
@@ -640,9 +642,27 @@ export async function convertLeadToClaimWithState(leadId: string, _state: Action
   return {};
 }
 
+function stagedPolicyUpload(formData: FormData) {
+  const filePath = textValue(formData, "policyUploadPath");
+  if (!filePath) return null;
+  if (!resolveStoredUploadPath(filePath)) return null;
+  const sizeBytes = Number(textValue(formData, "policyUploadSizeBytes"));
+  return {
+    filePath,
+    fileName: textValue(formData, "policyUploadFileName") || "Policy declarations",
+    mimeType: textValue(formData, "policyUploadMimeType") || "application/octet-stream",
+    sizeBytes: Number.isFinite(sizeBytes) ? sizeBytes : 0,
+  };
+}
+
 export async function createClaim(formData: FormData) {
-  const { firm } = await getDemoContext();
+  const { firm, user } = await getDemoContext();
   const input = claimSchema.parse(formObject(formData));
+  const fields = textFields(formData);
+  const policyResult = policyWriteFromFields(fields, { extraction: parseStoredExtraction(fields.policyExtractionJson) });
+  if (policyResult.write === null) throw new Error("Check the policy amounts before saving.");
+  const policyWrite = policyResult.write;
+  const stagedPolicy = stagedPolicyUpload(formData);
   const assignedUserId = input.assignedUserId ? await requireOwnedUserId(firm.id, input.assignedUserId) : undefined;
   const existingClaimCount = await prisma.claim.count({ where: { firmId: firm.id } });
 
@@ -652,6 +672,7 @@ export async function createClaim(formData: FormData) {
         firmId: firm.id,
         firstName: input.firstName,
         lastName: input.lastName,
+        company: input.company,
         email: input.email,
         phone: input.phone,
       },
@@ -670,18 +691,26 @@ export async function createClaim(formData: FormData) {
 
     const existingCarrier = input.carrierName ? await tx.carrier.findFirst({ where: { firmId: firm.id, name: input.carrierName } }) : undefined;
     const carrier = input.carrierName && !existingCarrier ? await tx.carrier.create({ data: { firmId: firm.id, name: input.carrierName } }) : existingCarrier;
-    const policy = input.policyNumber
+    const policy = policyWrite.shouldSave
       ? await tx.policy.create({
           data: {
             firmId: firm.id,
             carrierId: carrier?.id,
-            policyNumber: input.policyNumber,
-            claimNumber: input.claimNumber,
+            policyNumber: policyWrite.policyNumber,
+            claimNumber: policyWrite.claimNumber,
+            effectiveDate: policyWrite.effectiveDate,
+            expirationDate: policyWrite.expirationDate,
+            deductibleCents: policyWrite.deductibleCents,
+            coverageACents: policyWrite.coverageACents,
+            coverageBCents: policyWrite.coverageBCents,
+            coverageCCents: policyWrite.coverageCCents,
+            coverageDCents: policyWrite.coverageDCents,
+            detailsJson: policyWrite.detailsJson,
           },
         })
       : undefined;
 
-    return tx.claim.create({
+    const createdClaim = await tx.claim.create({
       data: {
         firmId: firm.id,
         contactId: contact.id,
@@ -700,6 +729,45 @@ export async function createClaim(formData: FormData) {
         notes: input.notes,
       },
     });
+
+    if (stagedPolicy) {
+      const existingDocument = await tx.document.findFirst({
+        where: { firmId: firm.id, claimId: createdClaim.id, filePath: stagedPolicy.filePath },
+        select: { id: true },
+      });
+      if (!existingDocument) {
+        await tx.document.create({
+          data: {
+            firmId: firm.id,
+            claimId: createdClaim.id,
+            uploadedByUserId: user.id,
+            category: DocumentCategory.POLICY,
+            title: stagedPolicy.fileName,
+            fileName: stagedPolicy.fileName,
+            filePath: stagedPolicy.filePath,
+            mimeType: stagedPolicy.mimeType,
+            sizeBytes: stagedPolicy.sizeBytes,
+            notes: "Attached from Fill from policy or declarations.",
+            receivedAt: new Date(),
+          },
+        });
+        await tx.activity.create({
+          data: {
+            firmId: firm.id,
+            claimId: createdClaim.id,
+            contactId: contact.id,
+            userId: user.id,
+            type: ActivityType.NOTE,
+            subject: "Policy file attached",
+            body: policyWrite.shouldSave
+              ? "Attached the declarations file from New claim. Policy details are on the claim for review."
+              : "Attached the policy file from New claim.",
+          },
+        });
+      }
+    }
+
+    return createdClaim;
   });
 
   revalidatePath("/claims");
@@ -716,9 +784,25 @@ export async function createClaimWithState(_state: ActionFormState, formData: Fo
   requiredField(formData, "state", "Add the property state.", errors);
   requiredField(formData, "postalCode", "Add the property ZIP code.", errors);
   requiredField(formData, "lossType", "Add a short loss type like water damage or roof leak.", errors);
+  const policyResult = policyWriteFromFields(textFields(formData), { extraction: parseStoredExtraction(textValue(formData, "policyExtractionJson")) });
+  Object.assign(errors, policyResult.errors);
+
+  const stagedPath = textValue(formData, "policyUploadPath");
+  if (stagedPath && (!resolveStoredUploadPath(stagedPath) || !(await storedUploadExists(stagedPath)))) {
+    errors.policyUploadPath = "Upload the policy file again.";
+  }
 
   if (hasErrors(errors)) {
-    return formError("Add the client name, damaged property address, and loss type before saving this claim.", errors);
+    const policyFieldErrors = Object.keys(policyResult.errors).length > 0;
+    const requiredFieldErrors = Object.keys(errors).some((key) => !policyResult.errors[key] && key !== "policyUploadPath");
+    const message = errors.policyUploadPath
+      ? "The policy file could not be attached. Upload it again, or remove it and save the claim by hand."
+      : policyFieldErrors && requiredFieldErrors
+        ? "Add the required claim fields, and check the policy amounts before saving."
+        : policyFieldErrors
+          ? "Check the policy amounts before saving. Leave a limit blank when the page does not show a dollar amount."
+          : "Add the client name, damaged property address, and loss type before saving this claim.";
+    return formError(message, errors);
   }
 
   await createClaim(formData);

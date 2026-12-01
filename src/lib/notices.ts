@@ -8,6 +8,10 @@ export const noticeMessages = {
     title: "Claim saved",
     message: "The claim is ready for tasks, documents, notes, and money tracking.",
   },
+  "policy-saved": {
+    title: "Policy details saved",
+    message: "The policy dates, limits, deductibles, and other parties now show on this claim.",
+  },
   "lead-converted": {
     title: "Lead converted",
     message: "The new claim is open. Add the next task, document request, or claim note before moving on.",

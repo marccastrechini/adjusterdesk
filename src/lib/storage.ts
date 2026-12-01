@@ -90,24 +90,32 @@ export async function storedUploadExists(filePath?: string | null) {
   }
 }
 
-export async function saveUploadedFile(file: File) {
-  const fileError = validateUploadFile(file);
-  if (fileError) throw new Error(fileError);
-
+async function writeUpload(fileName: string, mimeType: string, bytes: Uint8Array) {
   const uploadRoot = getUploadRoot();
   await mkdir(uploadRoot, { recursive: true });
 
-  const safeName = cleanFileName(file.name || "upload.bin") || "upload.bin";
+  const safeName = cleanFileName(fileName || "upload.bin") || "upload.bin";
   const storedName = `${Date.now()}-${safeName}`;
   const absolutePath = path.join(uploadRoot, storedName);
-  const buffer = Buffer.from(await file.arrayBuffer());
-
-  await writeFile(absolutePath, buffer);
+  await writeFile(absolutePath, bytes);
 
   return {
-    fileName: file.name,
+    fileName: fileName || safeName,
     filePath: path.join(getUploadsDir(), storedName).replaceAll("\\", "/"),
-    mimeType: file.type || "application/octet-stream",
-    sizeBytes: buffer.length,
+    mimeType: mimeType || "application/octet-stream",
+    sizeBytes: bytes.byteLength,
   };
+}
+
+export async function saveUploadedFile(file: File) {
+  const fileError = validateUploadFile(file);
+  if (fileError) throw new Error(fileError);
+  return writeUpload(file.name, file.type || "application/octet-stream", new Uint8Array(await file.arrayBuffer()));
+}
+
+export async function saveUploadBuffer(input: { fileName: string; mimeType: string; bytes: Uint8Array }) {
+  const file = new File([Buffer.from(input.bytes)], input.fileName || "upload.bin", { type: input.mimeType });
+  const fileError = validateUploadFile(file);
+  if (fileError) throw new Error(fileError);
+  return writeUpload(input.fileName, input.mimeType, input.bytes);
 }
