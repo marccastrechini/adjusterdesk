@@ -131,6 +131,14 @@ Lead columns: `firstName`, `lastName`, `email`, `phone`, `address1`, `city`, `st
 
 Claim columns: `firstName`, `lastName`, `email`, `phone`, `address1`, `city`, `state`, `postalCode`, `carrierName`, `policyNumber`, `claimNumber`, `lossType`, `dateOfLoss`, `reportedDate`, `inspectionDate`, `deadlineDate`, `notes`.
 
+## Fill from policy or declarations
+
+On New claim, drop a declarations PDF or photo (PDF, JPG, PNG, or WEBP, up to 25 MB). PA ClaimBoard reads the first 10 pages by default, or a page range such as `1-4`, and fills the form for review. Nothing is saved until you save the claim. The file is then attached under Documents as Policy.
+
+Set `OPENAI_API_KEY` on the server to enable reading. `OPENAI_POLICY_MODEL` is optional and defaults to `gpt-4o-mini`. Without the key, the file can still be saved and the form stays manual.
+
+Apply the additive policy columns with `npm run db:push` or `npm run schema:apply:local`. Existing rows keep working. This step copies printed values into the form. It does not decide coverage.
+
 ## MVP Boundaries
 
 PA ClaimBoard does not provide legal advice, automated coverage determinations, claim valuation advice, or autonomous adjusting. It is an office workspace and tracking system.

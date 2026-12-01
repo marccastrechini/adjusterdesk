@@ -2,6 +2,7 @@ import Link from "next/link";
 import { DocumentRequestStatus } from "@/generated/prisma/client";
 import { AnalyticsOnLoad } from "@/components/analytics-on-load";
 import { ClaimTabs } from "@/components/claim-tabs";
+import { ClaimPolicySection } from "@/components/claim-policy-section";
 import { Badge, ButtonLink, Card, DetailItem, EmptyState, PageHeader, Section } from "@/components/ui";
 import { formatDate, formatMoney, fullName, invoiceAmountDue, invoiceDisplayStatus, labelFromEnum, propertyAddress } from "@/lib/format";
 import { getNoticeMessage } from "@/lib/notices";
@@ -68,6 +69,8 @@ export default async function ClaimOverviewPage({ params, searchParams }: PagePr
             </dl>
             {claim.nextStep ? <p className="mt-5 rounded-md bg-teal-50 p-3 text-sm leading-6 text-teal-900">Next step: {claim.nextStep}</p> : null}
           </Card>
+
+          <ClaimPolicySection claimId={claim.id} policy={claim.policy} carrierName={claim.carrier?.name ?? null} />
 
           <Section title="What to work next" description="A quick claim map for the next office action before jumping into the tabs.">
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">

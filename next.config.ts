@@ -63,6 +63,12 @@ const privateRouteSources = [
 ];
 
 const nextConfig: NextConfig = {
+  experimental: {
+    serverActions: {
+      // Declarations uploads use the same 25 MB office file limit as other claim documents.
+      bodySizeLimit: "26mb",
+    },
+  },
   async redirects() {
     return [
       {

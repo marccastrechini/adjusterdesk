@@ -529,7 +529,14 @@ model Policy {
   claimNumber     String?
   effectiveDate   DateTime?
   expirationDate  DateTime?
+  /// Flat all-other-perils deductible in cents. Percentage and peril-specific deductibles stay in detailsJson.
   deductibleCents Int?
+  coverageACents  Int?
+  coverageBCents  Int?
+  coverageCCents  Int?
+  coverageDCents  Int?
+  /// Printed wording, typed deductibles, additional insureds, mortgagees, and extraction evidence. Null on older rows.
+  detailsJson     String?
   notes           String?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
