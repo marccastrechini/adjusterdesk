@@ -24,7 +24,7 @@ export const metadata = publicPageMetadata({
 const softwareFeatures = [
   {
     title: "Lead and claim intake",
-    description: "Capture client contact, property details, carrier, claim number, loss type, and date of loss without building a complicated file first.",
+    description: "Capture client contact, property details, carrier, claim number, loss type, and date of loss. Or drop in a declarations page to pre-fill the policy details, review them, and save.",
     icon: ClipboardList,
   },
   {
@@ -73,6 +73,7 @@ const organizingItems = [
   "Lead and client details",
   "Property information",
   "Carrier and policy data",
+  "Declarations page intake",
   "Claim dates and deadlines",
   "Document requests",
   "Follow-up tasks",

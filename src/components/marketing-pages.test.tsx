@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import FoundingPublicAdjusterOfficesPage from "@/app/(public)/founding-public-adjuster-offices/page";
+import ClaimWizardAlternativePage from "@/app/(public)/claimwizard-alternative/page";
+import FeaturesPage from "@/app/(public)/features/page";
+import HowItWorksPage from "@/app/(public)/how-it-works/page";
 import HomePage from "@/app/(public)/page";
+import PricingPage from "@/app/(public)/pricing/page";
+import ProductPage from "@/app/(public)/product/page";
+import PublicAdjusterSoftwarePage from "@/app/(public)/public-adjuster-software/page";
 import AiAndYourClaimsSoftwarePage from "@/app/(public)/resources/ai-and-your-claims-software/page";
 import ResourcesPage from "@/app/(public)/resources/page";
 import TrainingPage from "@/app/(public)/training/page";
@@ -33,11 +39,47 @@ test("home hero answers what, who, and the offer before the feature grid", () =>
   assert.ok(html.includes(`${brandNameTM} is a simple office workspace`));
   assert.doesNotMatch(html, /<video|product-overview\.mp4/i);
   assert.doesNotMatch(html, /autoplay/i);
+  assert.match(html, /Start a new claim from the declarations page/);
+  assert.match(html, /Drop in a declarations page to pre-fill your new claim and policy details, review in one pass, and save—the PDF attaches automatically\./);
+  assert.match(html, /It does not decide coverage/);
+  assert.match(html, /Coverage A–D limits/);
+  assert.match(html, /Documents → Policy/);
+  assert.doesNotMatch(html, /gpt-|openai|claude|llama/i);
+  assert.doesNotMatch(html, /Castrechini|Castrochini/);
   assert.match(html, /PA ClaimBoard takes no cut/);
   assert.match(html, /card or bank transfer \(ACH\)/);
   assert.doesNotMatch(html, /coming soon/i);
   assert.match(html, /Tell us, and we&#x27;ll work with you on connecting it/);
   assert.doesNotMatch(html, /Klarna|Affirm|buy now, pay later|surcharge-ready|works with any/i);
+});
+
+test("declarations page intake is described as a review step, not coverage analysis", () => {
+  const pages = [
+    renderToStaticMarkup(<FeaturesPage />),
+    renderToStaticMarkup(<HowItWorksPage />),
+    renderToStaticMarkup(<ProductPage />),
+    renderToStaticMarkup(<PublicAdjusterSoftwarePage />),
+    renderToStaticMarkup(<ClaimWizardAlternativePage />),
+    renderToStaticMarkup(<PricingPage />),
+  ];
+
+  for (const html of pages.slice(0, 3)) {
+    assert.match(html, /Start a new claim from the declarations page/);
+    assert.match(html, /Drop in a declarations page to pre-fill your new claim and policy details, review in one pass, and save—the PDF attaches automatically\./);
+    assert.match(html, /It does not decide coverage/);
+    assert.match(html, /percentage deductibles/);
+    assert.doesNotMatch(html, /gpt-|openai|claude|llama|coverage opinion|exclusion/i);
+    assert.doesNotMatch(html, /Castrechini|Castrochini|Marc/);
+  }
+
+  assert.match(pages[3], /Declarations page intake/);
+  assert.match(pages[3], /drop in a declarations page to pre-fill the policy details/i);
+  assert.match(pages[4], /Drop in a declarations page on New Claim to pre-fill policy details/);
+  assert.match(pages[5], /Declarations page intake/);
+  for (const html of pages) {
+    assert.doesNotMatch(html, /gpt-|openai|claude|llama/i);
+    assert.doesNotMatch(html, /Castrechini|Castrochini/);
+  }
 });
 
 test("founding page states the product and the team without the overview video", () => {

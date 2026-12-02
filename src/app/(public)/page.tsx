@@ -1,6 +1,6 @@
 import { JsonLd } from "@/components/json-ld";
 import { FoundingOfferSummary } from "@/components/founding-offer-summary";
-import { CheckList, CtaBand, FeatureGrid, PublicButtonLink, PublicHero, PublicSection, StepList, WorkspacePreview, clientPaymentsPoints, featureHighlights } from "@/components/public-site";
+import { CheckList, CtaBand, DeclarationsPageCallout, FeatureGrid, PublicButtonLink, PublicHero, PublicSection, StepList, WorkspacePreview, clientPaymentsPoints, featureHighlights } from "@/components/public-site";
 import { TrackedLink } from "@/components/tracked-link";
 import { FOUNDING_PAGE_HREF, FOUNDING_PRICE_LINE, FOUNDING_TRIAL_DUE_LINE } from "@/lib/founding-offer";
 import { publicPageMetadata } from "@/lib/public-metadata";
@@ -28,7 +28,7 @@ const howItWorksSteps = [
   },
   {
     title: "Open the claim file",
-    description: "Track the carrier, policy, claim number, deadlines, documents, notes, and assigned office user together.",
+    description: "Drop in a declarations page to pre-fill the carrier, policy, and property details, then review and save. Deadlines, documents, notes, and the assigned office user stay on the same file.",
   },
   {
     title: "Work from Today",
@@ -96,15 +96,18 @@ export default function HomePage() {
         <FeatureGrid features={featureHighlights} />
       </PublicSection>
 
+      <PublicSection title="Start a new claim from the declarations page" tone="slate">
+        <DeclarationsPageCallout />
+      </PublicSection>
+
       <PublicSection
         title="Get paid without changing how you work"
         description="PA fees come in as checks land, often in pieces. Track each one against the claim, and send the client a payment link when the fee is due."
-        tone="slate"
       >
         <CheckList items={clientPaymentsPoints} />
       </PublicSection>
 
-      <PublicSection title="Built for solo adjusters and small offices" tone="white">
+      <PublicSection title="Built for solo adjusters and small offices" tone="slate">
         <div className="grid gap-4 md:grid-cols-3">
           {[
             ["Solo adjusters", "Keep client files, claim dates, follow-up notes, and payments organized without running the office from your inbox."],
@@ -119,7 +122,7 @@ export default function HomePage() {
         </div>
       </PublicSection>
 
-      <PublicSection title="How it works" description="A straightforward flow from first call to settlement and fee tracking." tone="slate">
+      <PublicSection title="How it works" description="A straightforward flow from first call to settlement and fee tracking.">
         <StepList steps={howItWorksSteps} />
       </PublicSection>
 

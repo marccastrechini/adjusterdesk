@@ -1,4 +1,4 @@
-import { CtaBand, PublicPageHeader, PublicSection, StepList, WorkspacePreview } from "@/components/public-site";
+import { CtaBand, DeclarationsPageCallout, PublicPageHeader, PublicSection, StepList, WorkspacePreview } from "@/components/public-site";
 import { publicPageMetadata } from "@/lib/public-metadata";
 import { brandName } from "@/lib/brand";
 
@@ -16,6 +16,10 @@ const workflowSteps = [
   {
     title: "Claim setup",
     description: "Create the claim file with carrier, policy, claim number, date of loss, deadline date, status, and assigned office user.",
+  },
+  {
+    title: "Declarations page",
+    description: "Drop in a policy or declarations page to pre-fill those policy details, review the highlighted fields, and save. The file attaches under Documents → Policy.",
   },
   {
     title: "Documents and notes",
@@ -54,7 +58,10 @@ export default function ProductPage() {
       <PublicSection title="The workflow from lead to Today">
         <StepList steps={workflowSteps} />
       </PublicSection>
-      <PublicSection title="What the office sees each morning" description="Today brings open work into one view, so the next call, deadline, missing document, or unpaid invoice is easier to spot." tone="slate">
+      <PublicSection title="Start a new claim from the declarations page" tone="slate">
+        <DeclarationsPageCallout />
+      </PublicSection>
+      <PublicSection title="What the office sees each morning" description="Today brings open work into one view, so the next call, deadline, missing document, or unpaid invoice is easier to spot.">
         <WorkspacePreview />
       </PublicSection>
       <CtaBand title="See the product with a real small-office workflow." description="Request a short demo focused on your office's current spreadsheets, document folders, follow-up habits, and fee tracking." />
