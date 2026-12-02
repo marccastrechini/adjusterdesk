@@ -33,7 +33,7 @@ export function UserMenu({ userName, roleLabel, links }: UserMenuProps) {
       >
         <div className="min-w-0 text-right">
           <p className="text-xs font-medium uppercase tracking-normal text-slate-500">Account</p>
-          <p className="truncate text-sm font-semibold text-slate-950">{userName}</p>
+          <p className="max-w-28 truncate text-sm font-semibold text-slate-950 sm:max-w-40">{userName}</p>
         </div>
         <span className="rounded-full border border-teal-200 bg-teal-50 px-2 py-1 text-xs font-medium text-teal-800">{roleLabel}</span>
         <ChevronDown className={cn("h-4 w-4 text-slate-400 transition", isOpen && "rotate-180")} aria-hidden="true" />

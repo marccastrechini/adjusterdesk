@@ -3,13 +3,14 @@
 import { useRef, useState } from "react";
 import type { ChangeEvent, DragEvent } from "react";
 import { ActionForm, FieldError } from "@/components/action-form";
+import { NamedInsuredHint } from "@/components/named-insured-hint";
 import { PolicyExtractionNote } from "@/components/policy-extraction-note";
 import { PolicyFields } from "@/components/policy-fields";
 import { Card, Field, inputClassName, selectClassName, SubmitButton, textareaClassName } from "@/components/ui";
 import { createClaimWithState } from "@/lib/actions";
 import { claimStatusOptions } from "@/lib/options";
 import { extractPolicyForNewClaim } from "@/lib/policy-actions";
-import { mergeProposedFormValues, type PolicyExtractionMeta } from "@/lib/policy-details";
+import { mergeProposedFormValues, type PolicyExtractionClient } from "@/lib/policy-details";
 import { cn } from "@/lib/utils";
 
 type StagedPolicyFile = {
@@ -27,10 +28,13 @@ export function NewClaimForm({ users }: { users: { id: string; name: string }[] 
   });
   const [filledKeys, setFilledKeys] = useState<string[]>([]);
   const [editedKeys, setEditedKeys] = useState<string[]>([]);
-  const [pageRange, setPageRange] = useState("1-10");
+  const [pageRange, setPageRange] = useState("");
+  const [pageCount, setPageCount] = useState<number | null>(null);
+  const [showPageRange, setShowPageRange] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [staged, setStaged] = useState<StagedPolicyFile | null>(null);
-  const [extraction, setExtraction] = useState<PolicyExtractionMeta | null>(null);
+  const [extractionStorePath, setExtractionStorePath] = useState("");
+  const [extraction, setExtraction] = useState<PolicyExtractionClient | null>(null);
   const [extracting, setExtracting] = useState(false);
   const [extractError, setExtractError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -50,17 +54,19 @@ export function NewClaimForm({ users }: { users: { id: string; name: string }[] 
     setFilledKeys((current) => current.filter((key) => key !== name));
   }
 
-  async function readFile(nextFile: File, range = pageRange) {
+  async function readFile(nextFile: File, range = "") {
     setFile(nextFile);
     setExtracting(true);
     setExtractError(null);
+    if (!range.trim()) setShowPageRange(false);
     const body = new FormData();
     body.set("file", nextFile);
-    body.set("pageRange", range);
+    if (range.trim()) body.set("pageRange", range.trim());
 
     try {
       const result = await extractPolicyForNewClaim(body);
       if ("staged" in result && result.staged) setStaged(result.staged);
+      if ("pageCount" in result && typeof result.pageCount === "number") setPageCount(result.pageCount);
       if (!result.ok) {
         setExtractError(result.error);
         return;
@@ -74,6 +80,7 @@ export function NewClaimForm({ users }: { users: { id: string; name: string }[] 
       setValues(merged.values);
       setFilledKeys(merged.filledKeys);
       setExtraction(result.extraction);
+      if (result.staged) setExtractionStorePath(result.staged.filePath);
     } catch {
       setExtractError("The policy could not be read. The manual form is still available.");
     } finally {
@@ -81,7 +88,7 @@ export function NewClaimForm({ users }: { users: { id: string; name: string }[] 
     }
   }
 
-  function onDrop(event: DragEvent<HTMLDivElement>) {
+  function onDrop(event: DragEvent<HTMLLabelElement>) {
     event.preventDefault();
     setDragging(false);
     const nextFile = event.dataTransfer.files?.[0];
@@ -94,10 +101,10 @@ export function NewClaimForm({ users }: { users: { id: string; name: string }[] 
         <div>
           <h2 className="text-base font-semibold text-slate-950">Fill from policy or declarations (optional)</h2>
           <p className="mt-1 text-sm leading-6 text-slate-600">
-            Drop a declarations page or policy PDF and review the filled fields before saving. PDF, JPG, PNG, or WEBP up to 25 MB. This copies printed values into the form. It does not decide coverage.
+            Drop a declarations page or policy PDF and review the filled fields before saving. This copies printed values into the form. It does not decide coverage.
           </p>
         </div>
-        <div
+        <label
           onDragOver={(event) => {
             event.preventDefault();
             setDragging(true);
@@ -105,7 +112,7 @@ export function NewClaimForm({ users }: { users: { id: string; name: string }[] 
           onDragLeave={() => setDragging(false)}
           onDrop={onDrop}
           className={cn(
-            "grid gap-3 rounded-lg border border-dashed p-4",
+            "grid cursor-pointer gap-1 rounded-lg border border-dashed p-5",
             dragging ? "border-teal-600 bg-teal-50" : "border-slate-300 bg-slate-50",
           )}
         >
@@ -114,35 +121,18 @@ export function NewClaimForm({ users }: { users: { id: string; name: string }[] 
             type="file"
             accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp"
             aria-label="Policy or declarations file"
-            className="block w-full text-sm text-slate-700 file:mr-3 file:rounded-md file:border-0 file:bg-teal-700 file:px-3 file:py-2 file:text-sm file:font-medium file:text-white hover:file:bg-teal-800"
+            className="sr-only"
             onChange={(event) => {
               const nextFile = event.target.files?.[0];
               if (nextFile) void readFile(nextFile);
             }}
           />
-          <Field label="Pages to read" hint="Blank or 1-10 reads the first 10 pages. Use 1-4 for a short declarations packet.">
-            <input
-              value={pageRange}
-              onChange={(event) => setPageRange(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") event.preventDefault();
-              }}
-              className={inputClassName}
-              placeholder="1-10"
-            />
-          </Field>
+          <span className="text-sm font-medium text-slate-950">Drop a declarations PDF or image, or click to choose a file</span>
+          <span className="text-sm leading-6 text-slate-600">PDF or image up to 25 MB. Multi-page PDFs automatically read the first 10 pages.</span>
+        </label>
+        {file ? (
           <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              disabled={!file || extracting}
-              onClick={() => {
-                if (file) void readFile(file, pageRange);
-              }}
-              className="inline-flex h-9 items-center justify-center rounded-md border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {extracting ? "Reading policy…" : "Read pages again"}
-            </button>
-            {file ? <p className="text-sm text-slate-600">{file.name}</p> : <p className="text-sm text-slate-500">No file selected.</p>}
+            <p className="text-sm text-slate-600">{file.name}</p>
             {staged ? (
               <button
                 type="button"
@@ -150,6 +140,8 @@ export function NewClaimForm({ users }: { users: { id: string; name: string }[] 
                 onClick={() => {
                   setFile(null);
                   setStaged(null);
+                  setPageCount(null);
+                  setShowPageRange(false);
                   setExtractError(null);
                   if (fileInputRef.current) fileInputRef.current.value = "";
                 }}
@@ -158,7 +150,49 @@ export function NewClaimForm({ users }: { users: { id: string; name: string }[] 
               </button>
             ) : null}
           </div>
-        </div>
+        ) : null}
+        {file && isPdfFile(file) && (!extracting || showPageRange) ? (
+          <div className="grid gap-2">
+            {pageCount && pageCount > 10 ? (
+              <p className="text-sm text-slate-600">
+                This PDF has {pageCount} pages. {extraction?.sourcePages ? `Pages ${extraction.sourcePages} were read.` : "The first 10 pages are read automatically."}
+              </p>
+            ) : null}
+            <button
+              type="button"
+              className="w-fit text-sm font-medium text-slate-600 underline"
+              onClick={() => setShowPageRange((current) => !current)}
+            >
+              Scan different pages
+            </button>
+            {showPageRange ? (
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="w-full max-w-xs">
+                  <Field label="Pages to scan" hint="Up to 10 pages at a time, such as 1-4 or 11-20.">
+                    <input
+                      value={pageRange}
+                      onChange={(event) => setPageRange(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") event.preventDefault();
+                      }}
+                      className={inputClassName}
+                      placeholder="11-20"
+                      aria-label="Pages to scan"
+                    />
+                  </Field>
+                </div>
+                <button
+                  type="button"
+                  disabled={extracting}
+                  onClick={() => void readFile(file, pageRange)}
+                  className="inline-flex h-9 items-center justify-center rounded-md border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {extracting ? "Reading policy…" : "Scan these pages"}
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {extracting ? <p className="text-sm text-slate-600">Reading the policy. You can still edit the form, and saving stays paused until this finishes.</p> : null}
         {extractError ? (
           <div role="alert" className="rounded-md border border-rose-200 bg-rose-50 p-3 text-sm leading-6 text-rose-900">
@@ -174,12 +208,14 @@ export function NewClaimForm({ users }: { users: { id: string; name: string }[] 
         <input type="hidden" name="policyUploadMimeType" value={staged?.mimeType ?? ""} />
         <input type="hidden" name="policyUploadSizeBytes" value={staged ? String(staged.sizeBytes) : ""} />
         <input type="hidden" name="policyExtractionJson" value={extraction ? JSON.stringify(extraction) : ""} />
+        <input type="hidden" name="policyExtractionStorePath" value={extractionStorePath} />
       </Card>
 
       <Card className="grid gap-4">
         <h2 className="text-base font-semibold text-slate-950">Client</h2>
         <p className="text-sm leading-6 text-slate-600">Add the policyholder or main contact for the claim. Put an LLC, trust, or estate in Company instead of splitting it into first and last name.</p>
         <div className="grid gap-4 md:grid-cols-2">
+          <NamedInsuredHint filledKeys={filledKeys} />
           <TextField name="firstName" label="First name" required values={values} filledKeys={filledKeys} onChange={updateValue} />
           <TextField name="lastName" label="Last name" required values={values} filledKeys={filledKeys} onChange={updateValue} />
           <TextField name="company" label="Company" hint="Optional. Use this for an LLC, trust, or estate." values={values} filledKeys={filledKeys} onChange={updateValue} />
@@ -243,6 +279,10 @@ export function NewClaimForm({ users }: { users: { id: string; name: string }[] 
       </div>
     </ActionForm>
   );
+}
+
+function isPdfFile(file: File) {
+  return file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
 }
 
 function TextField({

@@ -1,6 +1,6 @@
-import type { PolicyExtractionMeta } from "@/lib/policy-details";
+import type { PolicyExtractionClient } from "@/lib/policy-details";
 
-export function PolicyExtractionNote({ extraction }: { extraction: PolicyExtractionMeta | null }) {
+export function PolicyExtractionNote({ extraction }: { extraction: PolicyExtractionClient | null }) {
   if (!extraction) return null;
 
   return (
@@ -9,7 +9,7 @@ export function PolicyExtractionNote({ extraction }: { extraction: PolicyExtract
         {extraction.reviewStatus === "reviewed" ? "Policy reading reviewed" : "Review the policy reading"}
         {extraction.sourcePages ? ` · Pages ${extraction.sourcePages}` : ""}
       </p>
-      <p className="mt-1 text-xs leading-5 text-amber-900">Read with {extraction.model}. Dollar limits stay blank when the page does not show a number, and a percentage deductible stays a percentage.</p>
+      <p className="mt-1 text-xs leading-5 text-amber-900">Dollar limits stay blank when the page does not show a number, and a percentage deductible stays a percentage.</p>
       {extraction.warnings.length > 0 ? (
         <ul className="mt-2 list-disc space-y-1 pl-5">
           {extraction.warnings.map((warning) => (

@@ -81,6 +81,10 @@ function nullableSchema(type: "string" | "number" | "integer") {
   return { anyOf: [{ type }, { type: "null" }] };
 }
 
+function nullableDescribed(type: "string" | "number" | "integer", description: string) {
+  return { description, ...nullableSchema(type) };
+}
+
 function strictObject(properties: Record<string, unknown>) {
   return {
     type: "object",
@@ -105,12 +109,16 @@ const deductibleJsonSchema = strictObject({
 });
 
 export const policyExtractionJsonSchema = strictObject({
-  insuredFirstName: nullableSchema("string"),
-  insuredLastName: nullableSchema("string"),
-  insuredOrganizationName: nullableSchema("string"),
-  insuredEmail: nullableSchema("string"),
-  insuredPhone: nullableSchema("string"),
-  additionalInsuredNames: { type: "array", items: { type: "string" } },
+  insuredFirstName: nullableDescribed("string", "Primary named insured given name when the named insured is a person. Keep a middle initial here, such as Jordan M. Null for a business, trust, or estate."),
+  insuredLastName: nullableDescribed("string", "Primary named insured family name when the named insured is a person, such as Ellis. Null for a business, trust, or estate."),
+  insuredOrganizationName: nullableDescribed("string", "Business, LLC, trust, or estate named insured. Null when the named insured is a person."),
+  insuredEmail: nullableDescribed("string", "Email printed for the named insured, if any."),
+  insuredPhone: nullableDescribed("string", "Phone printed for the named insured, if any. Not the carrier claims number."),
+  additionalInsuredNames: {
+    description: "Other named insureds and co-insureds. Do not repeat the primary named insured.",
+    type: "array",
+    items: { type: "string" },
+  },
   mortgagees: {
     type: "array",
     items: strictObject({
@@ -129,8 +137,8 @@ export const policyExtractionJsonSchema = strictObject({
   agentName: nullableSchema("string"),
   policyNumber: nullableSchema("string"),
   claimNumber: nullableSchema("string"),
-  effectiveDate: nullableSchema("string"),
-  expirationDate: nullableSchema("string"),
+  effectiveDate: nullableDescribed("string", "Policy start date as YYYY-MM-DD. For a Policy Period, Policy Term, Coverage Period, Effective Period, or From/To range, use the first date."),
+  expirationDate: nullableDescribed("string", "Policy end date as YYYY-MM-DD. For a Policy Period, Policy Term, Coverage Period, Effective Period, or From/To range, use the second date."),
   coverageA: coverageJsonSchema,
   coverageB: coverageJsonSchema,
   coverageC: coverageJsonSchema,
@@ -173,13 +181,292 @@ function clip(value: string | null, max: number) {
   return trimmed.slice(0, max);
 }
 
-function isoDateOrNull(value: string | null) {
-  const trimmed = value?.trim() ?? "";
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return null;
-  const [year, month, day] = trimmed.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
-  return trimmed;
+const policyMonthNumbers: Record<string, number> = {
+  january: 1,
+  jan: 1,
+  february: 2,
+  feb: 2,
+  march: 3,
+  mar: 3,
+  april: 4,
+  apr: 4,
+  may: 5,
+  june: 6,
+  jun: 6,
+  july: 7,
+  jul: 7,
+  august: 8,
+  aug: 8,
+  september: 9,
+  sept: 9,
+  sep: 9,
+  october: 10,
+  oct: 10,
+  november: 11,
+  nov: 11,
+  december: 12,
+  dec: 12,
+};
+
+const policyMonthPattern = Object.keys(policyMonthNumbers).sort((a, b) => b.length - a.length).join("|");
+
+type FoundPolicyDate = { iso: string; start: number; end: number };
+
+function isoDateFromParts(year: number, month: number, day: number) {
+  let fullYear = year;
+  if (fullYear < 100) fullYear += fullYear >= 70 ? 1900 : 2000;
+  if (fullYear < 1900 || fullYear > 2200 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const date = new Date(Date.UTC(fullYear, month - 1, day));
+  if (date.getUTCFullYear() !== fullYear || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  return `${String(fullYear).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function usDateFromParts(month: number, day: number, year: number) {
+  if (month > 12 && day >= 1 && day <= 12) return isoDateFromParts(year, day, month);
+  return isoDateFromParts(year, month, day);
+}
+
+function findPolicyDates(text: string) {
+  const found: FoundPolicyDate[] = [];
+  const add = (iso: string | null, start: number, end: number) => {
+    if (!iso || found.some((item) => start < item.end && end > item.start)) return;
+    found.push({ iso, start, end });
+  };
+
+  const patterns: Array<{ re: RegExp; map: (match: RegExpExecArray) => string | null }> = [
+    { re: /\b(\d{4})-(\d{1,2})-(\d{1,2})\b/g, map: (match) => isoDateFromParts(Number(match[1]), Number(match[2]), Number(match[3])) },
+    { re: /\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})\b/g, map: (match) => usDateFromParts(Number(match[1]), Number(match[2]), Number(match[3])) },
+    {
+      re: new RegExp(`\\b(${policyMonthPattern})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, "gi"),
+      map: (match) => isoDateFromParts(Number(match[3]), policyMonthNumbers[match[1].toLowerCase()] ?? 0, Number(match[2])),
+    },
+    {
+      re: new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${policyMonthPattern})\\.?,?\\s+(\\d{4})\\b`, "gi"),
+      map: (match) => isoDateFromParts(Number(match[3]), policyMonthNumbers[match[2].toLowerCase()] ?? 0, Number(match[1])),
+    },
+  ];
+
+  for (const pattern of patterns) {
+    pattern.re.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.re.exec(text))) add(pattern.map(match), match.index, match.index + match[0].length);
+  }
+
+  return found.sort((left, right) => left.start - right.start);
+}
+
+function isPolicyDateRangeGap(value: string) {
+  const gap = value.trim().toLowerCase().replace(/[.:]/g, "");
+  return /^(?:to|through|thru|until|and|ending|expires|expiration|exp|expiry|[-–—])$/.test(gap);
+}
+
+export function parsePolicyDateText(value: string | null | undefined) {
+  const text = value?.replace(/\s+/g, " ").trim() ?? "";
+  if (!text) return { start: null, end: null };
+  const dates = findPolicyDates(text);
+  if (dates.length === 0) return { start: null, end: null };
+  if (dates.length === 1) return { start: dates[0].iso, end: null };
+
+  for (let index = 0; index < dates.length - 1; index += 1) {
+    const current = dates[index];
+    const next = dates[index + 1];
+    if (current && next && isPolicyDateRangeGap(text.slice(current.end, next.start))) {
+      return { start: current.iso, end: next.iso };
+    }
+  }
+
+  const labelAt = text.search(/policy\s*(period|term)|coverage\s*period|effective\s*period|\bfrom\b/i);
+  if (labelAt >= 0) {
+    const afterLabel = dates.filter((item) => item.start >= labelAt);
+    if (afterLabel.length >= 2 && afterLabel[0] && afterLabel[1]) return { start: afterLabel[0].iso, end: afterLabel[1].iso };
+    if (afterLabel.length === 1 && afterLabel[0]) return { start: afterLabel[0].iso, end: null };
+  }
+
+  return { start: dates[0]?.iso ?? null, end: null };
+}
+
+function evidenceRaw(evidence: { field: string; raw: string | null }[], pattern: RegExp) {
+  return evidence.find((item) => item.raw?.trim() && pattern.test(item.field))?.raw ?? null;
+}
+
+export function normalizePolicyDates(
+  effective: string | null | undefined,
+  expiration: string | null | undefined,
+  evidence: { field: string; raw: string | null }[] = [],
+) {
+  const startParsed = parsePolicyDateText(effective);
+  const endParsed = parsePolicyDateText(expiration);
+  let effectiveDate = startParsed.start;
+  let expirationDate = startParsed.end;
+
+  if (endParsed.start && endParsed.end) {
+    if (!effectiveDate) effectiveDate = endParsed.start;
+    expirationDate = endParsed.end;
+  } else if (endParsed.start && (endParsed.start !== effectiveDate || !expirationDate)) {
+    expirationDate = endParsed.start;
+  }
+
+  if (!effectiveDate || !expirationDate) {
+    const period = parsePolicyDateText(evidenceRaw(evidence, /policy\s*(period|term)|coverage\s*period|effective\s*period|term of (?:insurance|policy)/i));
+    if (!effectiveDate && period.start) effectiveDate = period.start;
+    if (!expirationDate && period.end) expirationDate = period.end;
+    if (!effectiveDate) {
+      const parsed = parsePolicyDateText(evidenceRaw(evidence, /effective\s*date|policy\s*start|inception/i));
+      if (parsed.start) effectiveDate = parsed.start;
+    }
+    if (!expirationDate) {
+      const parsed = parsePolicyDateText(evidenceRaw(evidence, /expir|policy\s*end/i));
+      if (parsed.end || parsed.start) expirationDate = parsed.end ?? parsed.start;
+    }
+  }
+
+  return { effectiveDate, expirationDate };
+}
+
+const organizationNamePattern = /\b(?:l\.?l\.?c\.?|inc\.?|incorporated|corp\.?|corporation|trust|estate|l\.?l\.?p\.?|l\.?p\.?|company|co\.|association|assoc\.?|holdings|partnership|foundation)\b/i;
+const nameSuffixPattern = /^(jr|sr|ii|iii|iv|v|esq)\.?$/i;
+const lastNameParticlePattern = /^(van|von|de|da|del|della|di|la|le|st)\.?$/i;
+
+function normalizeNameInitial(token: string) {
+  const letters = token.replace(/\./g, "");
+  if (/^[A-Za-z]$/.test(letters)) return `${letters.toUpperCase()}.`;
+  return token;
+}
+
+function formatNameSuffix(token: string) {
+  const bare = token.replace(/\./g, "").toLowerCase();
+  if (bare === "jr" || bare === "sr") return `${bare[0]?.toUpperCase() ?? ""}${bare.slice(1)}.`;
+  if (bare === "esq") return "Esq.";
+  return bare.toUpperCase();
+}
+
+function splitPersonName(value: string) {
+  const cleaned = value.replace(/\s+/g, " ").trim();
+  if (!cleaned || organizationNamePattern.test(cleaned)) return null;
+
+  let tokens: string[];
+  if (cleaned.includes(",")) {
+    const [familyPart, givenPart] = cleaned.split(",").map((part) => part.trim());
+    if (!familyPart || !givenPart || givenPart.includes(",")) return null;
+    tokens = [...givenPart.split(/\s+/), ...familyPart.split(/\s+/)];
+  } else {
+    tokens = cleaned.split(/\s+/);
+  }
+
+  const suffixes: string[] = [];
+  while (tokens.length > 2 && nameSuffixPattern.test(tokens[tokens.length - 1] ?? "")) {
+    suffixes.unshift(formatNameSuffix(tokens.pop() ?? ""));
+  }
+  if (tokens.length < 2) return null;
+
+  let family = tokens.pop() ?? "";
+  if (family.replace(/\./g, "").length < 2) return null;
+  while (tokens.length > 1 && lastNameParticlePattern.test(tokens[tokens.length - 1] ?? "")) {
+    family = `${tokens.pop()} ${family}`;
+  }
+
+  return { firstName: tokens.map(normalizeNameInitial).join(" "), lastName: [family, ...suffixes].join(" ") };
+}
+
+function splitInsuredParties(value: string) {
+  return value
+    .replace(/^(named insured|insured name|primary insured|insured)\s*:\s*/i, "")
+    .split(/\s+(?:and|&)\s+/i)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+export function resolveNamedInsured(input: {
+  firstName: string | null;
+  lastName: string | null;
+  organizationName: string | null;
+  additionalInsuredNames: string[];
+  evidence?: { field: string; raw: string | null }[];
+}) {
+  const evidence = input.evidence ?? [];
+  let first = input.firstName?.replace(/\s+/g, " ").trim() ?? "";
+  const last = input.lastName?.replace(/\s+/g, " ").trim() ?? "";
+  let organization = input.organizationName?.replace(/\s+/g, " ").trim() ?? "";
+
+  if (!first && !last && !organization) {
+    const namedField = evidence.find((item) => item.raw?.trim() && /named insured/i.test(item.field) && !/additional|mortgagee|loss payee/i.test(item.field));
+    const raw = namedField?.raw?.replace(/\s+/g, " ").trim() ?? "";
+    if (raw && organizationNamePattern.test(raw)) organization = raw;
+    else if (raw) first = raw;
+  }
+
+  const joined = [first, last].filter(Boolean).join(" ");
+  if (organizationNamePattern.test(joined)) organization = organization || joined;
+  const personSource = organizationNamePattern.test(joined)
+    ? ""
+    : joined || (organization && !organizationNamePattern.test(organization) ? organization : "");
+
+  let primary: { firstName: string; lastName: string } | null = null;
+  const extras: string[] = [];
+  if (personSource) {
+    const parties = splitInsuredParties(personSource);
+    primary = splitPersonName(parties[0] ?? "");
+    extras.push(...parties.slice(1));
+    if (!primary && parties.length === 1 && !parties[0]?.includes(" ")) primary = null;
+    if (organization && !organizationNamePattern.test(organization)) organization = "";
+    if (!primary && parties[0] && !parties[0].includes(" ") && !organizationNamePattern.test(parties[0])) {
+      first = parties[0];
+    }
+  }
+
+  const evidenceExtras = evidence
+    .filter((item) => item.raw?.trim() && /additional named insured|co-?insured|additional insured/i.test(item.field))
+    .map((item) => item.raw?.replace(/\s+/g, " ").trim() ?? "");
+
+  const separated = separateOrganizationName({
+    firstName: primary?.firstName ?? null,
+    lastName: primary?.lastName ?? null,
+    organizationName: organization || null,
+  });
+
+  const singleGiven = !separated.firstName && !separated.lastName && !separated.organizationName && first && !first.includes(" ") && !organizationNamePattern.test(first)
+    ? first
+    : null;
+  const primaryFull = [separated.firstName, separated.lastName].filter(Boolean).join(" ").toLowerCase();
+  const seen = new Set<string>();
+  const additionalInsuredNames: string[] = [];
+  for (const name of [...extras, ...input.additionalInsuredNames, ...evidenceExtras]) {
+    const cleaned = name.replace(/\s+/g, " ").trim();
+    const key = cleaned.toLowerCase();
+    if (!cleaned || key === primaryFull || key === (separated.organizationName ?? "").toLowerCase() || seen.has(key)) continue;
+    seen.add(key);
+    additionalInsuredNames.push(cleaned);
+  }
+
+  return {
+    firstName: separated.firstName ?? singleGiven,
+    lastName: separated.lastName,
+    organizationName: separated.organizationName,
+    additionalInsuredNames: additionalInsuredNames.slice(0, 12),
+  };
+}
+
+export function normalizeInsuredEmail(value: string | null | undefined) {
+  const match = value?.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  return match ? match[0].toLowerCase() : null;
+}
+
+export function normalizeInsuredPhone(value: string | null | undefined) {
+  if (!value?.trim()) return null;
+  const match = value.match(/(?:\+?1[\s.-]*)?(?:\(\s*\d{3}\s*\)|\d{3})[\s.-]*\d{3}[\s.-]*\d{4}/);
+  if (!match) return null;
+  const digits = match[0].replace(/\D/g, "");
+  const national = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
+  if (national.length !== 10) return null;
+  return `(${national.slice(0, 3)}) ${national.slice(3, 6)}-${national.slice(6)}`;
+}
+
+function insuredContactBlob(phone: string | null, email: string | null, evidence: { field: string; raw: string | null }[]) {
+  const contact = evidence
+    .filter((item) => item.raw?.trim() && /phone|e-?mail|contact/i.test(item.field) && !/claim/i.test(item.field))
+    .map((item) => item.raw)
+    .join(" ");
+  return [phone, email, contact].filter(Boolean).join(" ");
 }
 
 function addWarning(warnings: PolicyWarning[], warning: PolicyWarning) {
@@ -326,11 +613,18 @@ export function normalizePolicyModel(
   }
 
   const model = parsed.data;
-  const names = separateOrganizationName({
-    firstName: clip(model.insuredFirstName, 80),
-    lastName: clip(model.insuredLastName, 80),
+  const resolvedNames = resolveNamedInsured({
+    firstName: clip(model.insuredFirstName, 200),
+    lastName: clip(model.insuredLastName, 200),
     organizationName: clip(model.insuredOrganizationName, 200),
+    additionalInsuredNames: model.additionalInsuredNames,
+    evidence: model.evidence,
   });
+  const names = {
+    firstName: clip(resolvedNames.firstName, 80),
+    lastName: clip(resolvedNames.lastName, 80),
+    organizationName: clip(resolvedNames.organizationName, 200),
+  };
   const warnings: PolicyWarning[] = model.warnings.slice(0, 12).flatMap((warning) => {
     const message = clip(warning.message, 400);
     return message ? [{ code: warning.code, message }] : [];
@@ -345,10 +639,9 @@ export function normalizePolicyModel(
     addWarning(warnings, { code: "AGENT_VS_CARRIER", message: "An agent or agency was printed, and the carrier name was not. The carrier field was left blank." });
   }
 
-  const additionalInsureds = model.additionalInsuredNames
+  const additionalInsureds = resolvedNames.additionalInsuredNames
     .map((name) => clip(name, 200))
     .filter((name): name is string => Boolean(name))
-    .filter((name) => name.toLowerCase() !== [names.firstName, names.lastName].filter(Boolean).join(" ").toLowerCase())
     .slice(0, 12)
     .map((name) => ({ name }));
   if (additionalInsureds.length > 0) {
@@ -389,7 +682,8 @@ export function normalizePolicyModel(
     return [{ field, page, raw: clip(item.raw, 300) }];
   });
 
-  const email = model.insuredEmail?.trim().toLowerCase() ?? "";
+  const contactBlob = insuredContactBlob(model.insuredPhone, model.insuredEmail, model.evidence);
+  const dates = normalizePolicyDates(model.effectiveDate, model.expirationDate, model.evidence);
   const extraction: PolicyExtractionMeta = {
     model: meta.model.slice(0, 80),
     reviewStatus: "pending_review",
@@ -413,13 +707,13 @@ export function normalizePolicyModel(
     ok: true,
     extraction,
     proposed: proposedFormValues(details, names, {
-      email: email.includes("@") ? email : null,
-      phone: clip(model.insuredPhone, 40),
+      email: normalizeInsuredEmail(model.insuredEmail) ?? normalizeInsuredEmail(contactBlob),
+      phone: normalizeInsuredPhone(model.insuredPhone) ?? normalizeInsuredPhone(contactBlob),
       carrierName: clip(model.carrierName, 160),
       policyNumber: clip(model.policyNumber, 80),
       claimNumber: clip(model.claimNumber, 80),
-      effectiveDate: isoDateOrNull(model.effectiveDate),
-      expirationDate: isoDateOrNull(model.expirationDate),
+      effectiveDate: dates.effectiveDate,
+      expirationDate: dates.expirationDate,
       address1: clip(model.premisesAddress1, 160),
       address2: clip(model.premisesAddress2, 160),
       city: clip(model.premisesCity, 80),
@@ -434,6 +728,11 @@ export function policyExtractionPrompt(sourcePages: string) {
     "Extract homeowners policy declarations for an office intake form.",
     `The attached file contains original pages ${sourcePages} only. For evidence.page, use the 1-based index in this attached file. The first page of the file is page 1.`,
     "Use null when a value is not printed. Do not invent names, dates, limits, deductibles, phone numbers, emails, or addresses.",
+    "effectiveDate is the policy start date and expirationDate is the policy end date. Return both as YYYY-MM-DD.",
+    "A printed range labeled Policy Period, Policy Term, Coverage Period, Effective Period, or From/To is both dates. Policy Period: 04/15/2026 to 04/15/2027 means effectiveDate 2026-04-15 and expirationDate 2027-04-15.",
+    "Do not leave those dates null when a start and end are printed, and do not put the whole range in only one field. Ignore the issued date and the time of day.",
+    "When the Named Insured is a person, that person is the primary contact. Put the given name and any middle initial in insuredFirstName and the family name in insuredLastName. Jordan M. Ellis becomes insuredFirstName Jordan M. and insuredLastName Ellis.",
+    "Put a phone number or email printed for the named insured in insuredPhone and insuredEmail. Do not use the carrier claims phone as the insured phone.",
     "Do not convert Excluded, Included, Not found, N/A, or other nonnumeric limits into 0.",
     "amountDollars is a dollar amount, not cents. 250000 means $250,000. Use null when the page has no numeric limit.",
     "Set coverage status to amount only when a numeric dollar limit is printed. Otherwise use not_found, excluded, nonnumeric, or included.",
@@ -442,8 +741,8 @@ export function policyExtractionPrompt(sourcePages: string) {
     "If one deductible has no peril, use AOP.",
     "carrierName is the insurance company. agentName is the agent or agency. Never copy the agent into carrierName.",
     "Use the insured premises, not the mailing address. Set mailingDiffersFromPremises true when both are printed and they differ.",
-    "Put an LLC, trust, estate, or other business in insuredOrganizationName. Do not split it into insuredFirstName and insuredLastName.",
-    "When more than one insured is printed, put the others in additionalInsuredNames. Do not join several people into one first or last name.",
+    "Put an LLC, trust, estate, or other business in insuredOrganizationName. Do not split a business into insuredFirstName and insuredLastName.",
+    "Put additional named insureds and co-insureds in additionalInsuredNames. Do not join several people into the primary first or last name.",
     "warnings should flag mailing versus premises, agent versus carrier, multiple insureds, percentage deductibles, nonnumeric limits, and other ambiguities.",
     "evidence.field is a short label such as Policy number, Coverage A, or Hurricane deductible. evidence.raw is the short printed text you used.",
   ].join("\n");

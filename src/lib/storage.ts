@@ -1,4 +1,4 @@
-import { access, mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { resolveUploadsDir } from "./env";
 
@@ -118,4 +118,31 @@ export async function saveUploadBuffer(input: { fileName: string; mimeType: stri
   const fileError = validateUploadFile(file);
   if (fileError) throw new Error(fileError);
   return writeUpload(input.fileName, input.mimeType, input.bytes);
+}
+
+function policyModelSidecarPath(filePath: string) {
+  const absolutePath = resolveStoredUploadPath(filePath);
+  if (!absolutePath) return undefined;
+  return `${absolutePath}.extraction.json`;
+}
+
+export async function savePolicyModelSidecar(filePath: string, model: string) {
+  const target = policyModelSidecarPath(filePath);
+  const trimmed = model.trim().slice(0, 80);
+  if (!target || !trimmed) return false;
+  await writeFile(target, JSON.stringify({ model: trimmed }), "utf8");
+  return true;
+}
+
+export async function readPolicyModelSidecar(filePath: string) {
+  const target = policyModelSidecarPath(filePath);
+  if (!target) return null;
+  try {
+    const payload = JSON.parse(await readFile(target, "utf8")) as { model?: unknown };
+    if (typeof payload.model !== "string") return null;
+    const model = payload.model.trim().slice(0, 80);
+    return model || null;
+  } catch {
+    return null;
+  }
 }

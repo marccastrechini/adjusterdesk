@@ -59,6 +59,9 @@ export type PolicyExtractionMeta = {
   evidence: PolicyEvidence[];
 };
 
+/** Policy reading shown on the form and claim page. The model name stays in stored metadata. */
+export type PolicyExtractionClient = Omit<PolicyExtractionMeta, "model">;
+
 export type PolicyDetails = {
   coverages: Record<"A" | "B" | "C" | "D", CoverageEntry>;
   deductibles: PolicyDeductible[];
@@ -401,9 +404,7 @@ function parseDeductibleEntry(value: unknown): PolicyDeductible | null {
   return deductible;
 }
 
-function parseExtraction(value: unknown): PolicyExtractionMeta | null {
-  const record = asRecord(value);
-  if (!record || typeof record.model !== "string" || !record.model.trim()) return null;
+function parseExtractionFields(record: Record<string, unknown>): PolicyExtractionClient {
   const warnings = Array.isArray(record.warnings)
     ? record.warnings.slice(0, 12).flatMap((warning) => {
         const item = asRecord(warning);
@@ -423,13 +424,41 @@ function parseExtraction(value: unknown): PolicyExtractionMeta | null {
     : [];
   const reviewStatus = record.reviewStatus === "reviewed" ? "reviewed" : "pending_review";
   return {
-    model: record.model.trim().slice(0, 80),
     reviewStatus,
     extractedAt: asString(record.extractedAt, 40) ?? new Date(0).toISOString(),
     sourcePages: asString(record.sourcePages, 40),
     warnings,
     evidence,
   };
+}
+
+function parseExtraction(value: unknown): PolicyExtractionMeta | null {
+  const record = asRecord(value);
+  if (!record || typeof record.model !== "string" || !record.model.trim()) return null;
+  return { ...parseExtractionFields(record), model: record.model.trim().slice(0, 80) };
+}
+
+export function policyExtractionForClient(extraction: PolicyExtractionMeta): PolicyExtractionClient {
+  return {
+    reviewStatus: extraction.reviewStatus,
+    extractedAt: extraction.extractedAt,
+    sourcePages: extraction.sourcePages,
+    warnings: extraction.warnings,
+    evidence: extraction.evidence,
+  };
+}
+
+export function parseClientExtraction(json: string | null | undefined): PolicyExtractionClient | null {
+  if (!json?.trim()) return null;
+  try {
+    const record = asRecord(JSON.parse(json));
+    if (!record) return null;
+    const hasReading = ["reviewStatus", "warnings", "evidence", "sourcePages", "extractedAt"].some((key) => key in record);
+    if (!hasReading) return null;
+    return parseExtractionFields(record);
+  } catch {
+    return null;
+  }
 }
 
 export function parsePolicyDetails(json: string | null | undefined): PolicyDetails {

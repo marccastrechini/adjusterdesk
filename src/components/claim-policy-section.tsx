@@ -4,7 +4,7 @@ import { PolicyFields } from "@/components/policy-fields";
 import { Card, DetailItem, SubmitButton } from "@/components/ui";
 import { formatDate } from "@/lib/format";
 import { updateClaimPolicyWithState } from "@/lib/policy-actions";
-import { formatCoverageLimit, formatDeductibleSummary, formatMortgageeLine, loadPolicyDetails, policyFormDefaults, type PolicyColumns } from "@/lib/policy-details";
+import { formatCoverageLimit, formatDeductibleSummary, formatMortgageeLine, loadPolicyDetails, policyExtractionForClient, policyFormDefaults, type PolicyColumns } from "@/lib/policy-details";
 
 const coverageLabels = {
   A: "Coverage A — Dwelling",
@@ -31,7 +31,7 @@ export function ClaimPolicySection({
         <h2 className="text-base font-semibold text-slate-950">Policy</h2>
         <p className="mt-1 text-sm leading-6 text-slate-600">Dates, limits, deductibles, additional insureds, and the mortgagee. Blank limits were not on the page as a dollar amount.</p>
       </div>
-      <PolicyExtractionNote extraction={details.extraction} />
+      <PolicyExtractionNote extraction={details.extraction ? policyExtractionForClient(details.extraction) : null} />
       <dl className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         <DetailItem label="Policy number" value={policy?.policyNumber || "Not set"} />
         <DetailItem label="Effective date" value={formatDate(policy?.effectiveDate)} />

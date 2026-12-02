@@ -129,16 +129,17 @@ export async function extractPolicyDocument(input: {
   capped: boolean;
 }): Promise<
   | { ok: true; proposed: Record<string, string>; extraction: PolicyExtractionMeta; sourcePages: string; pageCount: number | null }
-  | { ok: false; error: string }
+  | { ok: false; error: string; pageCount: number | null }
 > {
   const readiness = policyReadinessError();
-  if (readiness) return { ok: false, error: readiness };
+  if (readiness) return { ok: false, error: readiness, pageCount: null };
 
   const apiKey = process.env.OPENAI_API_KEY?.trim() ?? "";
   const model = resolvePolicyModel();
   const started = Date.now();
   let fileId: string | undefined;
   let pageCount: number | null = null;
+  const fail = (error: string) => ({ ok: false as const, error, pageCount });
   let usedStart = input.start;
   let usedEnd = input.end;
   let payloadBytes = input.bytes;
@@ -171,14 +172,14 @@ export async function extractPolicyDocument(input: {
 
     if (!response.ok) {
       logPolicyEvent("response-failed", { status: response.status, code: await errorCode(response), model });
-      return { ok: false, error: "The policy could not be read. The file stays with this form. Enter the claim details by hand, or try again." };
+      return fail("The policy could not be read. The file stays with this form. Enter the claim details by hand, or try again.");
     }
 
     const payload = await response.json();
     const text = outputText(payload);
     if (!text) {
       logPolicyEvent("empty-output", { model, sourcePages });
-      return { ok: false, error: "The policy reading came back empty. The file stays with this form. Enter the claim details by hand." };
+      return fail("The policy reading came back empty. The file stays with this form. Enter the claim details by hand.");
     }
 
     let parsed: unknown;
@@ -186,13 +187,13 @@ export async function extractPolicyDocument(input: {
       parsed = JSON.parse(text.trim());
     } catch {
       logPolicyEvent("invalid-json", { model, sourcePages });
-      return { ok: false, error: "The policy reading did not come back in a usable shape. Enter the claim details by hand." };
+      return fail("The policy reading did not come back in a usable shape. Enter the claim details by hand.");
     }
 
     const normalized = normalizePolicyModel(parsed, { model, sourcePages, pageOffset: usedStart - 1 });
     if (!normalized.ok) {
       logPolicyEvent("schema-rejected", { model, sourcePages });
-      return normalized;
+      return fail(normalized.error);
     }
 
     if (input.capped) {
@@ -214,9 +215,9 @@ export async function extractPolicyDocument(input: {
     const aborted = error instanceof Error && error.name === "AbortError";
     logPolicyEvent("failed", { model, aborted, durationMs: Date.now() - started });
     if (mimeType === "application/pdf" && error instanceof Error && /PDF has/.test(error.message)) {
-      return { ok: false, error: error.message };
+      return fail(error.message);
     }
-    return { ok: false, error: "The policy could not be read. The file stays with this form. Enter the claim details by hand, or try again." };
+    return fail("The policy could not be read. The file stays with this form. Enter the claim details by hand, or try again.");
   } finally {
     if (fileId) {
       await deleteProviderFile(apiKey, fileId).catch(() => {
