@@ -79,7 +79,15 @@ const systemAdminNavItems: { label: string; items: NavItem[] }[] = [
   },
 ];
 
-export function SidebarNav({ outreachOperatorOnly = false, isSystemAdmin = false }: { outreachOperatorOnly?: boolean; isSystemAdmin?: boolean }) {
+export function SidebarNav({
+  outreachOperatorOnly = false,
+  isSystemAdmin = false,
+  onNavigate,
+}: {
+  outreachOperatorOnly?: boolean;
+  isSystemAdmin?: boolean;
+  onNavigate?: () => void;
+}) {
   const pathname = usePathname();
   const groups = outreachOperatorOnly ? outreachOperatorNavItems : isSystemAdmin ? [...navItems, ...systemAdminNavItems] : navItems;
 
@@ -95,6 +103,7 @@ export function SidebarNav({ outreachOperatorOnly = false, isSystemAdmin = false
               <Link
                 key={item.href}
                 href={item.href}
+                onClick={onNavigate}
                 className={cn(
                   "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-950",
                   active && "bg-teal-50 text-teal-800 hover:bg-teal-50 hover:text-teal-800",

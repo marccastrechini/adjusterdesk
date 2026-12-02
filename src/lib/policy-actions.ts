@@ -7,9 +7,9 @@ import { getDemoContext } from "@/lib/app-context";
 import { formError, type ActionFormState } from "@/lib/form-state";
 import { withNotice } from "@/lib/notices";
 import { extractPolicyDocument } from "@/lib/policy-openai";
-import { loadPolicyDetails, parsePolicyPageRange, policyMimeType, policyWriteFromFields, textFields } from "@/lib/policy-details";
+import { loadPolicyDetails, parsePolicyPageRange, policyExtractionForClient, policyMimeType, policyWriteFromFields, textFields } from "@/lib/policy-details";
 import { prisma } from "@/lib/prisma";
-import { saveUploadBuffer, validateUploadFile } from "@/lib/storage";
+import { savePolicyModelSidecar, saveUploadBuffer, validateUploadFile } from "@/lib/storage";
 
 export async function extractPolicyForNewClaim(formData: FormData) {
   await getDemoContext();
@@ -44,12 +44,17 @@ export async function extractPolicyForNewClaim(formData: FormData) {
     capped: range.capped,
   });
 
-  if (!extracted.ok) return { ok: false as const, error: extracted.error, staged };
+  if (!extracted.ok) return { ok: false as const, error: extracted.error, staged, pageCount: extracted.pageCount };
+  try {
+    await savePolicyModelSidecar(staged.filePath, extracted.extraction.model);
+  } catch {
+    console.info(JSON.stringify({ source: "policy-extract", event: "model-sidecar-failed" }));
+  }
   return {
     ok: true as const,
     staged,
     proposed: extracted.proposed,
-    extraction: extracted.extraction,
+    extraction: policyExtractionForClient(extracted.extraction),
     sourcePages: extracted.sourcePages,
     pageCount: extracted.pageCount,
   };

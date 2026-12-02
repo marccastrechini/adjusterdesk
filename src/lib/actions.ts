@@ -45,7 +45,8 @@ import { withNotice } from "@/lib/notices";
 import { canAddActiveUser, defaultIncludedUserLimit, resolveIncludedUserLimit } from "@/lib/plans";
 import { prisma } from "@/lib/prisma";
 import { generateClientStatusToken } from "@/lib/status-links";
-import { parseStoredExtraction, policyWriteFromFields, textFields } from "@/lib/policy-details";
+import { resolvePolicyExtractionForSave } from "@/lib/policy-extraction-store";
+import { policyWriteFromFields, textFields } from "@/lib/policy-details";
 import { resolveStoredUploadPath, saveUploadedFile, storedUploadExists, validateUploadFile } from "@/lib/storage";
 import { clearAdminWorkspaceOverride, getAdminWorkspaceOverrideId, setAdminWorkspaceOverride } from "@/lib/session";
 import {
@@ -659,10 +660,11 @@ export async function createClaim(formData: FormData) {
   const { firm, user } = await getDemoContext();
   const input = claimSchema.parse(formObject(formData));
   const fields = textFields(formData);
-  const policyResult = policyWriteFromFields(fields, { extraction: parseStoredExtraction(fields.policyExtractionJson) });
+  const stagedPolicy = stagedPolicyUpload(formData);
+  const extraction = await resolvePolicyExtractionForSave(fields.policyExtractionJson, [stagedPolicy?.filePath, fields.policyExtractionStorePath]);
+  const policyResult = policyWriteFromFields(fields, { extraction });
   if (policyResult.write === null) throw new Error("Check the policy amounts before saving.");
   const policyWrite = policyResult.write;
-  const stagedPolicy = stagedPolicyUpload(formData);
   const assignedUserId = input.assignedUserId ? await requireOwnedUserId(firm.id, input.assignedUserId) : undefined;
   const existingClaimCount = await prisma.claim.count({ where: { firmId: firm.id } });
 
@@ -784,7 +786,7 @@ export async function createClaimWithState(_state: ActionFormState, formData: Fo
   requiredField(formData, "state", "Add the property state.", errors);
   requiredField(formData, "postalCode", "Add the property ZIP code.", errors);
   requiredField(formData, "lossType", "Add a short loss type like water damage or roof leak.", errors);
-  const policyResult = policyWriteFromFields(textFields(formData), { extraction: parseStoredExtraction(textValue(formData, "policyExtractionJson")) });
+  const policyResult = policyWriteFromFields(textFields(formData));
   Object.assign(errors, policyResult.errors);
 
   const stagedPath = textValue(formData, "policyUploadPath");
