@@ -67,6 +67,7 @@ const whyClaimBoard = [
   "Pricing stays flat for small offices: Solo $49, Small Office $99, Team $199 per month",
   "No lengthy onboarding or field customization required to get started",
   "Strong focus on the pieces small offices actually use: leads, claims, follow-ups, documents, settlements, fees",
+  "Drop in a declarations page on New Claim to pre-fill policy details, review the highlighted fields, and save. The PDF attaches automatically.",
   "Secure client status pages and document requests without complex user provisioning",
   "Simple, practical language throughout the app—no claim examiner jargon",
 ];

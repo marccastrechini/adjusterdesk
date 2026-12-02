@@ -1,4 +1,4 @@
-import { CheckList, CtaBand, PublicPageHeader, PublicSection, StepList } from "@/components/public-site";
+import { CheckList, CtaBand, DeclarationsPageCallout, PublicPageHeader, PublicSection, StepList } from "@/components/public-site";
 import { publicPageMetadata } from "@/lib/public-metadata";
 import { brandName } from "@/lib/brand";
 
@@ -12,6 +12,10 @@ const steps = [
   {
     title: "Bring over the basics",
     description: "Start with current leads and claims from your spreadsheet or manual list. Add the client, property, carrier, claim number, dates, and next step.",
+  },
+  {
+    title: "Open a claim from the declarations page",
+    description: "On New Claim, drop in a policy or declarations page. Review the highlighted fields in one pass and save. The file attaches under Documents → Policy.",
   },
   {
     title: "Keep the claim file together",
@@ -49,7 +53,10 @@ export default function HowItWorksPage() {
       <PublicSection title="The office flow">
         <StepList steps={steps} />
       </PublicSection>
-      <PublicSection title="What stays simple" tone="slate">
+      <PublicSection title="Start a new claim from the declarations page" tone="slate">
+        <DeclarationsPageCallout />
+      </PublicSection>
+      <PublicSection title="What stays simple">
         <CheckList items={checklistItems} />
       </PublicSection>
       <CtaBand title="Walk through the workflow with your current setup in mind." description={`Request a demo and compare ${brandName} to the spreadsheets, folders, reminders, and accounting notes your office uses now.`} />

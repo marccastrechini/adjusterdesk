@@ -32,6 +32,7 @@ const plans: Array<{
       "Unlimited claims",
       "Today dashboard",
       "Leads and claims",
+      "Declarations page intake",
       "Documents",
       "Client status links",
       "Settlement, fee, and invoice tracking",

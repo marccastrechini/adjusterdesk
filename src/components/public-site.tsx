@@ -7,6 +7,7 @@ import {
   ClipboardList,
   ContactRound,
   FileText,
+  FileUp,
   HandCoins,
   Inbox,
   LayoutDashboard,
@@ -490,8 +491,16 @@ export function CheckList({ items }: { items: string[] }) {
   );
 }
 
+const declarationsPageFeature: PublicFeature = {
+  title: "Declarations page intake",
+  description: "Drop in a policy or declarations page on New Claim. Review the highlighted fields in one pass and save. The file attaches under Documents → Policy.",
+  icon: FileUp,
+};
+
 export const extendedFeatureHighlights = [
-  ...featureHighlights,
+  featureHighlights[0],
+  declarationsPageFeature,
+  ...featureHighlights.slice(1),
   {
     title: "Templates",
     description: "Start common follow-up tasks, document requests, and claim communication notes from simple office templates.",
@@ -503,3 +512,47 @@ export const extendedFeatureHighlights = [
     icon: Upload,
   },
 ];
+
+export const declarationsPageSummary =
+  "Drop in a declarations page to pre-fill your new claim and policy details, review in one pass, and save—the PDF attaches automatically.";
+
+export const declarationsPageFillItems = [
+  "Insured and primary contact",
+  "Property address",
+  "Carrier and policy number",
+  "Policy effective and expiration dates",
+  "Coverage A–D limits",
+  "Deductibles, including percentage deductibles",
+  "Additional insureds and mortgagee",
+];
+
+export function DeclarationsPageCallout() {
+  return (
+    <div className="overflow-hidden rounded-lg border border-teal-200 bg-white shadow-sm">
+      <div className="grid lg:grid-cols-[minmax(0,1.15fr)_minmax(16rem,0.85fr)]">
+        <div className="p-6 sm:p-7">
+          <span className="inline-flex h-10 w-10 items-center justify-center rounded-md bg-teal-50 text-teal-800">
+            <FileUp className="h-5 w-5" aria-hidden />
+          </span>
+          <p className="mt-4 text-base leading-7 text-slate-800">{declarationsPageSummary}</p>
+          <p className="mt-3 text-sm leading-6 text-slate-600">
+            On New Claim, filled fields are highlighted for a quick review. Anything you already typed is left as-is. PDF, JPG, PNG, or WEBP up to 25 MB. The first 10 pages are read automatically. Scan a different page range if the declarations start later.
+          </p>
+          <p className="mt-3 text-sm leading-6 text-slate-600">This copies printed values into the form. It does not decide coverage.</p>
+        </div>
+        <div className="border-t border-teal-100 bg-teal-50 p-6 sm:p-7 lg:border-t-0 lg:border-l">
+          <p className="text-sm font-semibold text-slate-950">Pre-filled for review</p>
+          <ul className="mt-3 grid gap-2.5">
+            {declarationsPageFillItems.map((item) => (
+              <li key={item} className="flex gap-2 text-sm leading-6 text-slate-700">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 flex-none text-teal-700" aria-hidden />
+                <span>{item}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-4 border-t border-teal-200 pt-4 text-sm leading-6 text-slate-700">The file is saved under Documents → Policy.</p>
+        </div>
+      </div>
+    </div>
+  );
+}
