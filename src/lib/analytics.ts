@@ -29,7 +29,13 @@ export type ConversionEventName =
   | "purchase";
 
 export type DiagnosticEventName =
-  | "signup_submit";
+  | "signup_submit"
+  | "claim_intake_started"
+  | "claim_validation_failed"
+  | "policy_upload_started"
+  | "policy_extraction_completed"
+  | "policy_extraction_failed"
+  | "claim_intake_saved";
 
 export type AnalyticsEventName = CTAEventName | ConversionEventName | DiagnosticEventName;
 

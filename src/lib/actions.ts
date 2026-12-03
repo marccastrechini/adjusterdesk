@@ -40,6 +40,7 @@ import { applyOutreachStatusTaskRules } from "@/lib/outreach-tasks";
 import { validateManualActivityInput } from "@/lib/activity-log";
 import { clientStatusUploadMarker, validateClientStatusUpdateInput } from "@/lib/client-status";
 import { documentRequestResolution, validateClientStatusUploadInput, validateDocumentCreateInput } from "@/lib/document-requests";
+import { claimIntakeFailureMessage, validateClaimIntakeSubmission } from "@/lib/claim-intake-schema";
 import { formError, type ActionFormState, type FieldErrors } from "@/lib/form-state";
 import { withNotice } from "@/lib/notices";
 import { canAddActiveUser, defaultIncludedUserLimit, resolveIncludedUserLimit } from "@/lib/plans";
@@ -87,40 +88,6 @@ const leadSchema = z.object({
   followUpDate: optionalText,
   status: z.enum(["NEW", "CONTACTED", "APPOINTMENT_SET", "CONVERTED", "CLOSED"]).default("NEW"),
   assignedUserId: optionalText,
-  notes: optionalText,
-});
-
-const claimSchema = z.object({
-  firstName: requiredText,
-  lastName: requiredText,
-  company: optionalText,
-  email: optionalText,
-  phone: optionalText,
-  address1: requiredText,
-  address2: optionalText,
-  city: requiredText,
-  state: requiredText,
-  postalCode: requiredText,
-  carrierName: optionalText,
-  policyNumber: optionalText,
-  claimNumber: optionalText,
-  lossType: requiredText,
-  dateOfLoss: optionalText,
-  reportedDate: optionalText,
-  inspectionDate: optionalText,
-  deadlineDate: optionalText,
-  status: z.enum([
-    "NEW",
-    "IN_REVIEW",
-    "WAITING_ON_CLIENT",
-    "WAITING_ON_CARRIER",
-    "ESTIMATE_SENT",
-    "NEGOTIATING",
-    "SETTLED",
-    "CLOSED",
-  ]),
-  assignedUserId: optionalText,
-  nextStep: optionalText,
   notes: optionalText,
 });
 
@@ -656,10 +623,14 @@ function stagedPolicyUpload(formData: FormData) {
   };
 }
 
-export async function createClaim(formData: FormData) {
+async function insertClaimFromForm(formData: FormData) {
   const { firm, user } = await getDemoContext();
-  const input = claimSchema.parse(formObject(formData));
   const fields = textFields(formData);
+  const validation = validateClaimIntakeSubmission(fields);
+  if (!validation.ok || !validation.data) {
+    throw new Error(claimIntakeFailureMessage(validation.errors, validation.policyErrors));
+  }
+  const input = validation.data;
   const stagedPolicy = stagedPolicyUpload(formData);
   const extraction = await resolvePolicyExtractionForSave(fields.policyExtractionJson, [stagedPolicy?.filePath, fields.policyExtractionStorePath]);
   const policyResult = policyWriteFromFields(fields, { extraction });
@@ -774,20 +745,18 @@ export async function createClaim(formData: FormData) {
 
   revalidatePath("/claims");
   const claimPath = existingClaimCount === 0 ? `/claims/${claim.id}?firstClaim=1` : `/claims/${claim.id}`;
-  redirect(withNotice(claimPath, "claim-created"));
+  return { id: claim.id, path: withNotice(claimPath, "claim-created") };
+}
+
+export async function createClaim(formData: FormData) {
+  const created = await insertClaimFromForm(formData);
+  redirect(created.path);
 }
 
 export async function createClaimWithState(_state: ActionFormState, formData: FormData): Promise<ActionFormState> {
-  const errors: FieldErrors = {};
-  requiredField(formData, "firstName", "Add the client's first name.", errors);
-  requiredField(formData, "lastName", "Add the client's last name.", errors);
-  requiredField(formData, "address1", "Add the damaged property address.", errors);
-  requiredField(formData, "city", "Add the property city.", errors);
-  requiredField(formData, "state", "Add the property state.", errors);
-  requiredField(formData, "postalCode", "Add the property ZIP code.", errors);
-  requiredField(formData, "lossType", "Add a short loss type like water damage or roof leak.", errors);
-  const policyResult = policyWriteFromFields(textFields(formData));
-  Object.assign(errors, policyResult.errors);
+  const fields = textFields(formData);
+  const validation = validateClaimIntakeSubmission(fields);
+  const errors: FieldErrors = { ...validation.errors };
 
   const stagedPath = textValue(formData, "policyUploadPath");
   if (stagedPath && (!resolveStoredUploadPath(stagedPath) || !(await storedUploadExists(stagedPath)))) {
@@ -795,16 +764,12 @@ export async function createClaimWithState(_state: ActionFormState, formData: Fo
   }
 
   if (hasErrors(errors)) {
-    const policyFieldErrors = Object.keys(policyResult.errors).length > 0;
-    const requiredFieldErrors = Object.keys(errors).some((key) => !policyResult.errors[key] && key !== "policyUploadPath");
-    const message = errors.policyUploadPath
-      ? "The policy file could not be attached. Upload it again, or remove it and save the claim by hand."
-      : policyFieldErrors && requiredFieldErrors
-        ? "Add the required claim fields, and check the policy amounts before saving."
-        : policyFieldErrors
-          ? "Check the policy amounts before saving. Leave a limit blank when the page does not show a dollar amount."
-          : "Add the client name, damaged property address, and loss type before saving this claim.";
-    return formError(message, errors);
+    return formError(claimIntakeFailureMessage(errors, validation.policyErrors), errors);
+  }
+
+  if (textValue(formData, "intakeIntent") === "add-another") {
+    const created = await insertClaimFromForm(formData);
+    return { intakeResult: { claimId: created.id, claimPath: created.path, intent: "add-another" } };
   }
 
   await createClaim(formData);

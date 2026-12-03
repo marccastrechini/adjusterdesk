@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { ChevronDown } from "lucide-react";
 import { logout } from "@/lib/auth-actions";
+import { clearStoredClaimIntakeRecovery } from "@/lib/claim-intake-state";
 import { cn } from "@/lib/utils";
 
 type MenuLink = {
@@ -63,7 +64,12 @@ export function UserMenu({ userName, roleLabel, links }: UserMenuProps) {
 
         <div className="my-2 border-t border-slate-200" />
 
-        <form action={logout}>
+        <form
+          action={logout}
+          onSubmit={() => {
+            clearStoredClaimIntakeRecovery(window.sessionStorage);
+          }}
+        >
           <button
             type="submit"
             className="w-full rounded-md px-3 py-2 text-left text-sm font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-950"

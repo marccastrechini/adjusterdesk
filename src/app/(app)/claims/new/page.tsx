@@ -3,15 +3,21 @@ import { PageHeader } from "@/components/ui";
 import { getDemoContext } from "@/lib/app-context";
 
 export default async function NewClaimPage() {
-  const { users } = await getDemoContext();
+  const { firm, user, users } = await getDemoContext();
+  const assignedUserId = users.some((candidate) => candidate.id === user.id) ? user.id : "";
 
   return (
     <>
       <PageHeader
         title="New claim"
-        description="Open a claim directly when the office already has the client and loss details. You can drop a policy or declarations file at the top, then review the form before saving."
+        description="Start with the basics. Add the rest when you have it."
       />
-      <NewClaimForm users={users.map((user) => ({ id: user.id, name: user.name }))} />
+      <NewClaimForm
+        firmId={firm.id}
+        userId={user.id}
+        users={users.map((candidate) => ({ id: candidate.id, name: candidate.name }))}
+        defaultAssignedUserId={assignedUserId}
+      />
     </>
   );
 }

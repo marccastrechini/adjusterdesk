@@ -5,6 +5,11 @@ export type ActionFormState = {
   message?: string;
   fieldErrors?: FieldErrors;
   fieldValues?: FieldValues;
+  intakeResult?: {
+    claimId: string;
+    claimPath: string;
+    intent: "add-another";
+  };
 };
 
 export const emptyActionFormState: ActionFormState = {};
