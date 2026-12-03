@@ -455,22 +455,26 @@ async function main() {
     summary.routeScores.push({ route: "/leads/[id]", score: 4, notes: "Lead detail confirms save and exposes follow-up/activity/conversion actions.", evidence: leadSavedSnapshot.screenshotPath });
 
     await page.goto(new URL("/claims/new", baseUrl).toString(), { waitUntil: "domcontentloaded" });
-    await click(page.getByRole("button", { name: "Save claim and open overview", exact: true }), summary.counters);
+    await click(page.getByRole("button", { name: "Save claim", exact: true }), summary.counters);
     await page.waitForTimeout(500);
     const claimValidationSnapshot = await collectSnapshot({ page, label: "claim validation", artifactDir, repoRoot, snapshots: summary.snapshots });
     await fill(page.locator('input[name="firstName"]'), "UX", summary.counters);
     await fill(page.locator('input[name="lastName"]'), `Claim ${suffix}`, summary.counters);
+    await click(page.getByRole("button", { name: "Add company or email", exact: true }), summary.counters);
     await fill(page.locator('input[name="email"]'), `ux-claim-${suffix}@example.com`, summary.counters);
     await fill(page.locator('input[name="phone"]'), "(813) 555-0111", summary.counters);
     await fill(page.locator('input[name="address1"]'), "410 Cypress Roof Road", summary.counters);
     await fill(page.locator('input[name="city"]'), "Clearwater", summary.counters);
+    await page.locator('select[name="state"]').selectOption("FL");
     await fill(page.locator('input[name="postalCode"]'), "33756", summary.counters);
+    await click(page.getByRole("button", { name: "Carrier and policy numbers" }), summary.counters);
     await fill(page.locator('input[name="carrierName"]'), "Carrier to confirm", summary.counters);
     await fill(page.locator('input[name="lossType"]'), "Wind roof leak", summary.counters);
     await fill(page.locator('input[name="dateOfLoss"]'), dateInput(-7), summary.counters);
+    await click(page.getByRole("button", { name: "Other dates" }), summary.counters);
     await fill(page.locator('input[name="deadlineDate"]'), dateInput(14), summary.counters);
     await fill(page.locator('input[name="nextStep"]'), "Call carrier for desk adjuster assignment.", summary.counters);
-    await click(page.getByRole("button", { name: "Save claim and open overview", exact: true }), summary.counters);
+    await click(page.getByRole("button", { name: "Save claim", exact: true }), summary.counters);
     await page.waitForURL(/\/claims\/.+notice=claim-created/, { timeout: 30_000 });
     const claimUrl = page.url().split("?")[0];
     const claimOverviewSnapshot = await collectSnapshot({ page, label: "claim overview", artifactDir, repoRoot, snapshots: summary.snapshots });

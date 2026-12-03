@@ -32,6 +32,7 @@ export function AppShellFrame({
   isSystemAdmin: boolean;
 }) {
   const pathname = usePathname();
+  const intakePage = pathname === "/claims/new";
   const [open, setOpen] = useState(false);
   const [openPath, setOpenPath] = useState(pathname);
   const drawerId = useId();
@@ -47,13 +48,13 @@ export function AppShellFrame({
   }, [open]);
 
   useEffect(() => {
-    const desktop = window.matchMedia("(min-width: 768px)");
+    const desktop = window.matchMedia(intakePage ? "(min-width: 1024px)" : "(min-width: 768px)");
     function closeOnDesktop() {
       if (desktop.matches) setOpen(false);
     }
     desktop.addEventListener("change", closeOnDesktop);
     return () => desktop.removeEventListener("change", closeOnDesktop);
-  }, []);
+  }, [intakePage]);
 
   useEffect(() => {
     if (!open) return;
@@ -71,7 +72,9 @@ export function AppShellFrame({
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-950">
-      <aside className="hidden md:fixed md:inset-y-0 md:left-0 md:z-30 md:flex md:w-60 md:flex-col md:border-r md:border-slate-200 md:bg-white lg:w-64">
+      <aside className={intakePage
+        ? "hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:w-64 lg:flex-col lg:border-r lg:border-slate-200 lg:bg-white"
+        : "hidden md:fixed md:inset-y-0 md:left-0 md:z-30 md:flex md:w-60 md:flex-col md:border-r md:border-slate-200 md:bg-white lg:w-64"}>
         <div className="flex h-16 shrink-0 items-center border-b border-slate-200">
           <SidebarBrand firmName={firmName} />
         </div>
@@ -81,7 +84,7 @@ export function AppShellFrame({
       </aside>
 
       {open ? (
-        <div className="fixed inset-0 z-40 md:hidden">
+        <div className={intakePage ? "fixed inset-0 z-40 lg:hidden" : "fixed inset-0 z-40 md:hidden"}>
           <button type="button" aria-label="Close menu" className="absolute inset-0 bg-slate-950/40" onClick={() => setOpen(false)} />
           <div
             id={drawerId}
@@ -111,12 +114,14 @@ export function AppShellFrame({
         </div>
       ) : null}
 
-      <div className="flex min-h-screen flex-1 flex-col md:pl-60 lg:pl-64">
+      <div className={intakePage ? "flex min-h-screen flex-1 flex-col lg:pl-64" : "flex min-h-screen flex-1 flex-col md:pl-60 lg:pl-64"}>
         <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-700 md:hidden"
+              className={intakePage
+                ? "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-700 lg:hidden"
+                : "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-700 md:hidden"}
               aria-label="Open menu"
               aria-expanded={open}
               aria-controls={drawerId}

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 import { ActionForm, FieldError } from "@/components/action-form";
+import { ClearIntakeOnSubmit } from "@/components/clear-intake-recovery";
 import { BrandMark } from "@/components/brand-mark";
 import { Card, Field, SubmitButton, inputClassName } from "@/components/ui";
 import { brandName } from "@/lib/brand";
@@ -74,10 +75,12 @@ export default async function EarlyAccessPage({ searchParams }: PageProps) {
           {view.kind === "email-mismatch" ? (
             <div className="grid gap-3 text-sm leading-6 text-slate-700">
               <p>You are signed in as {view.signedInEmail}. This invite can only be used by {view.inviteEmail}.</p>
-              <form action={signOutForEarlyAccess}>
-                <input type="hidden" name="returnTo" value={returnTo} />
-                <SubmitButton variant="secondary">Sign out</SubmitButton>
-              </form>
+              <ClearIntakeOnSubmit>
+                <form action={signOutForEarlyAccess}>
+                  <input type="hidden" name="returnTo" value={returnTo} />
+                  <SubmitButton variant="secondary">Sign out</SubmitButton>
+                </form>
+              </ClearIntakeOnSubmit>
             </div>
           ) : null}
           {view.kind === "paid-workspace" ? (

@@ -1,51 +1,189 @@
 "use client";
 
-import { useRef, useState } from "react";
-import type { ChangeEvent, DragEvent } from "react";
-import { ActionForm, FieldError } from "@/components/action-form";
-import { NamedInsuredHint } from "@/components/named-insured-hint";
-import { PolicyExtractionNote } from "@/components/policy-extraction-note";
-import { PolicyFields } from "@/components/policy-fields";
-import { Card, Field, inputClassName, selectClassName, SubmitButton, textareaClassName } from "@/components/ui";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { ActionForm, useActionFormPending, useActionFormState } from "@/components/action-form";
+import { ClaimIntakeView } from "@/components/claim-intake-view";
 import { createClaimWithState } from "@/lib/actions";
-import { claimStatusOptions } from "@/lib/options";
-import { extractPolicyForNewClaim } from "@/lib/policy-actions";
+import { trackClaimIntakeEvent } from "@/lib/claim-intake-analytics";
+import { claimIntakeFailureMessage, validateClaimIntakeSubmission } from "@/lib/claim-intake-schema";
+import {
+  buildClaimIntakeFormData,
+  buildPolicyReview,
+  claimIntakeDefaults,
+  claimIntakeIsDirty,
+  claimIntakeLayoutKey,
+  claimIntakeRecoveryKey,
+  createRecoverySnapshot,
+  optionalSectionForError,
+  parseRecoverySnapshot,
+  readShowAllDetails,
+  resetClaimIntakeForAnother,
+  sectionsToReveal,
+  serializeRecoverySnapshot,
+  type ClaimIntakeValues,
+  type StagedPolicyFile,
+} from "@/lib/claim-intake-state";
+import type { OptionalClaimIntakeSectionId } from "@/lib/claim-intake-manifest";
 import { mergeProposedFormValues, type PolicyExtractionClient } from "@/lib/policy-details";
-import { cn } from "@/lib/utils";
+import { extractPolicyForNewClaim } from "@/lib/policy-actions";
 
-type StagedPolicyFile = {
-  filePath: string;
-  fileName: string;
-  mimeType: string;
-  sizeBytes: number;
+const closedSections: Record<OptionalClaimIntakeSectionId, boolean> = {
+  carrier: false,
+  policy: false,
+  dates: false,
+  office: false,
 };
 
-export function NewClaimForm({ users }: { users: { id: string; name: string }[] }) {
-  const [values, setValues] = useState<Record<string, string>>({
-    state: "FL",
-    status: "NEW",
-    assignedUserId: users[0]?.id ?? "",
-  });
+export function NewClaimForm({
+  firmId,
+  userId,
+  users,
+  defaultAssignedUserId = "",
+  defaultState = "",
+}: {
+  firmId: string;
+  userId: string;
+  users: { id: string; name: string }[];
+  defaultAssignedUserId?: string;
+  defaultState?: string;
+}) {
+  const defaults = useMemo(
+    () => claimIntakeDefaults({ assignedUserId: defaultAssignedUserId, state: defaultState }),
+    [defaultAssignedUserId, defaultState],
+  );
+  const [values, setValues] = useState<ClaimIntakeValues>(defaults);
+  const [touched, setTouched] = useState<string[]>([]);
   const [filledKeys, setFilledKeys] = useState<string[]>([]);
   const [editedKeys, setEditedKeys] = useState<string[]>([]);
+  const [showAll, setShowAll] = useState(false);
+  const [openSections, setOpenSections] = useState(closedSections);
+  const [companyOpen, setCompanyOpen] = useState(false);
+  const [unitOpen, setUnitOpen] = useState(false);
   const [pageRange, setPageRange] = useState("");
   const [pageCount, setPageCount] = useState<number | null>(null);
   const [showPageRange, setShowPageRange] = useState(false);
-  const [file, setFile] = useState<File | null>(null);
+  const [fileName, setFileName] = useState("");
+  const [isPdf, setIsPdf] = useState(false);
   const [staged, setStaged] = useState<StagedPolicyFile | null>(null);
   const [extractionStorePath, setExtractionStorePath] = useState("");
   const [extraction, setExtraction] = useState<PolicyExtractionClient | null>(null);
   const [extracting, setExtracting] = useState(false);
   const [extractError, setExtractError] = useState<string | null>(null);
-  const [dragging, setDragging] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  const [summaryFocus, setSummaryFocus] = useState(0);
+  const [recoveryNotice, setRecoveryNotice] = useState(false);
+  const [savedClaim, setSavedClaim] = useState<{ path: string } | null>(null);
+  const [ready, setReady] = useState(false);
   const valuesRef = useRef(values);
   const editedRef = useRef(editedKeys);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const fileRef = useRef<File | null>(null);
+  const attemptRef = useRef("");
+  const startedRef = useRef(false);
+  const requestRef = useRef(0);
 
-  function updateValue(name: string, value: string) {
-    const next = { ...valuesRef.current, [name]: value };
+  const recoveryKey = claimIntakeRecoveryKey(firmId, userId);
+  const layoutKey = claimIntakeLayoutKey(firmId, userId);
+
+  function attemptId() {
+    if (!attemptRef.current) attemptRef.current = crypto.randomUUID();
+    return attemptRef.current;
+  }
+
+  function remember(next: ClaimIntakeValues) {
     valuesRef.current = next;
     setValues(next);
+  }
+
+  function markStarted() {
+    if (startedRef.current) return;
+    startedRef.current = true;
+    trackClaimIntakeEvent("claim_intake_started", { attempt_id: attemptId() });
+  }
+
+  function writeSnapshot(nextValues = valuesRef.current) {
+    try {
+      if (!claimIntakeIsDirty(nextValues, defaults, { touched, filledKeys, extraction, staged })) {
+        window.sessionStorage.removeItem(recoveryKey);
+        return;
+      }
+      const snapshot = createRecoverySnapshot({
+        attemptId: attemptId(),
+        values: nextValues,
+        touched,
+        filledKeys,
+        editedKeys: editedRef.current,
+        extraction,
+        staged,
+        extractionStorePath,
+        pageRange,
+        pageCount,
+        showPageRange,
+      });
+      window.sessionStorage.setItem(recoveryKey, serializeRecoverySnapshot(snapshot));
+    } catch {
+      // Temporary recovery is skipped when this tab cannot use storage.
+    }
+  }
+
+  useEffect(() => {
+    // Hydrate after mount so the server render stays compact and storage stays tab-local.
+    /* eslint-disable react-hooks/set-state-in-effect */
+    const storedLayout = window.localStorage.getItem(layoutKey);
+    const all = readShowAllDetails(storedLayout);
+    setShowAll(all);
+    const snapshot = parseRecoverySnapshot(window.sessionStorage.getItem(recoveryKey));
+    if (snapshot) {
+      const nextValues = { ...claimIntakeDefaults({ assignedUserId: defaultAssignedUserId, state: defaultState }), ...snapshot.values };
+      if (claimIntakeIsDirty(nextValues, defaults, { touched: snapshot.touched, filledKeys: snapshot.filledKeys, extraction: snapshot.extraction, staged: snapshot.staged })) {
+        remember(nextValues);
+        setTouched(snapshot.touched);
+        setFilledKeys(snapshot.filledKeys);
+        setEditedKeys(snapshot.editedKeys);
+        editedRef.current = snapshot.editedKeys;
+        setExtraction(snapshot.extraction);
+        setStaged(snapshot.staged);
+        setExtractionStorePath(snapshot.extractionStorePath);
+        setPageRange(snapshot.pageRange);
+        setPageCount(snapshot.pageCount);
+        setShowPageRange(snapshot.showPageRange);
+        setFileName(snapshot.staged?.fileName ?? "");
+        setIsPdf((snapshot.staged?.mimeType ?? "").includes("pdf") || (snapshot.staged?.fileName ?? "").toLowerCase().endsWith(".pdf"));
+        attemptRef.current = snapshot.attemptId || crypto.randomUUID();
+        startedRef.current = true;
+        setRecoveryNotice(true);
+        setCompanyOpen(Boolean(nextValues.company.trim() || nextValues.email.trim()));
+        setUnitOpen(Boolean(nextValues.address2.trim()));
+        if (!all) {
+          const review = buildPolicyReview(snapshot.extraction, snapshot.filledKeys, nextValues);
+          const reveal = new Set(sectionsToReveal(nextValues, review, defaults));
+          setOpenSections({
+            carrier: reveal.has("carrier"),
+            policy: reveal.has("policy"),
+            dates: reveal.has("dates"),
+            office: reveal.has("office"),
+          });
+        }
+      }
+    }
+    if (all) setOpenSections({ carrier: true, policy: true, dates: true, office: true });
+    setReady(true);
+    /* eslint-enable react-hooks/set-state-in-effect */
+    // Restore once for this firm and user.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firmId, userId]);
+
+  useEffect(() => {
+    if (!ready) return;
+    writeSnapshot();
+    // Snapshot tracks the latest intake state for same-tab refresh recovery.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, values, touched, filledKeys, editedKeys, extraction, staged, extractionStorePath, pageRange, pageCount, showPageRange]);
+
+  function updateValue(name: string, value: string) {
+    markStarted();
+    setSavedClaim(null);
+    const next = { ...valuesRef.current, [name]: value };
+    remember(next);
     if (!editedRef.current.includes(name)) {
       const edited = [...editedRef.current, name];
       editedRef.current = edited;
@@ -54,268 +192,370 @@ export function NewClaimForm({ users }: { users: { id: string; name: string }[] 
     setFilledKeys((current) => current.filter((key) => key !== name));
   }
 
+  function blurField(name: string) {
+    setTouched((current) => (current.includes(name) ? current : [...current, name]));
+  }
+
+  function revealSections(nextValues: Record<string, string>, nextFilled: string[], nextExtraction: PolicyExtractionClient | null) {
+    const review = buildPolicyReview(nextExtraction, nextFilled, nextValues);
+    const reveal = sectionsToReveal(nextValues, review, defaults);
+    setOpenSections((current) => {
+      const next = { ...current };
+      for (const section of reveal) next[section] = true;
+      return next;
+    });
+    if (nextValues.company?.trim() || nextValues.email?.trim()) setCompanyOpen(true);
+    if (nextValues.address2?.trim()) setUnitOpen(true);
+  }
+
   async function readFile(nextFile: File, range = "") {
-    setFile(nextFile);
+    markStarted();
+    const requestId = requestRef.current + 1;
+    requestRef.current = requestId;
+    fileRef.current = nextFile;
+    setFileName(nextFile.name);
+    setIsPdf(nextFile.type === "application/pdf" || nextFile.name.toLowerCase().endsWith(".pdf"));
     setExtracting(true);
     setExtractError(null);
     if (!range.trim()) setShowPageRange(false);
+    trackClaimIntakeEvent("policy_upload_started", { attempt_id: attemptId() });
     const body = new FormData();
     body.set("file", nextFile);
     if (range.trim()) body.set("pageRange", range.trim());
 
     try {
       const result = await extractPolicyForNewClaim(body);
-      if ("staged" in result && result.staged) setStaged(result.staged);
+      if (requestId !== requestRef.current) return;
+      if ("staged" in result && result.staged) {
+        setStaged(result.staged);
+        setExtractionStorePath(result.staged.filePath);
+      }
       if ("pageCount" in result && typeof result.pageCount === "number") setPageCount(result.pageCount);
       if (!result.ok) {
-        setExtractError(result.error);
+        const pageRangeError = /page range/i.test(result.error);
+        setExtractError(pageRangeError || !("staged" in result && result.staged) && !staged
+          ? result.error
+          : "We could not read this file. It will still attach when you save. Enter the details by hand or try again.");
+        if (pageRangeError) {
+          setShowPageRange(true);
+          window.setTimeout(() => document.getElementById("claim-intake-page-range")?.focus(), 0);
+        }
+        trackClaimIntakeEvent("policy_extraction_failed", { attempt_id: attemptId() });
         return;
       }
 
       const merged = mergeProposedFormValues(valuesRef.current, result.proposed, {
         editedKeys: editedRef.current,
-        defaults: { state: "FL" },
+        defaults: defaultState ? { state: defaultState } : {},
       });
-      valuesRef.current = merged.values;
-      setValues(merged.values);
+      remember(merged.values);
       setFilledKeys(merged.filledKeys);
       setExtraction(result.extraction);
-      if (result.staged) setExtractionStorePath(result.staged.filePath);
+      revealSections(merged.values, merged.filledKeys, result.extraction);
+      const review = buildPolicyReview(result.extraction, merged.filledKeys, merged.values);
+      trackClaimIntakeEvent("policy_extraction_completed", { attempt_id: attemptId(), attention_count: review.items.length });
     } catch {
-      setExtractError("The policy could not be read. The manual form is still available.");
+      if (requestId !== requestRef.current) return;
+      setExtractError("We could not read this file. It will still attach when you save. Enter the details by hand or try again.");
+      trackClaimIntakeEvent("policy_extraction_failed", { attempt_id: attemptId() });
     } finally {
-      setExtracting(false);
+      if (requestId === requestRef.current) setExtracting(false);
     }
   }
 
-  function onDrop(event: DragEvent<HTMLLabelElement>) {
-    event.preventDefault();
-    setDragging(false);
-    const nextFile = event.dataTransfer.files?.[0];
-    if (nextFile) void readFile(nextFile);
+  function revealField(key: string) {
+    const section = optionalSectionForError(key);
+    if (section) setOpenSections((current) => ({ ...current, [section]: true }));
+    if (key === "company" || key === "email") setCompanyOpen(true);
+    if (key === "address2") setUnitOpen(true);
+    window.setTimeout(() => {
+      const node = document.getElementById(key === "policyUploadPath" ? "claim-intake-policy-file" : `claim-intake-${key}`);
+      if (!(node instanceof HTMLElement)) return;
+      node.focus();
+      node.scrollIntoView({ block: "center" });
+    }, 0);
+  }
+
+  function toggleSection(section: OptionalClaimIntakeSectionId) {
+    if (showAll && openSections[section] !== false) {
+      setShowAll(false);
+      window.localStorage.setItem(layoutKey, "compact");
+      setOpenSections({ carrier: true, policy: true, dates: true, office: true, [section]: false });
+      return;
+    }
+    setOpenSections((current) => ({ ...current, [section]: !current[section] }));
+  }
+
+  function toggleShowAll() {
+    const next = !showAll;
+    setShowAll(next);
+    window.localStorage.setItem(layoutKey, next ? "all" : "compact");
+    setOpenSections(next
+      ? { carrier: true, policy: true, dates: true, office: true }
+      : { carrier: false, policy: false, dates: false, office: false });
+  }
+
+  function removeFile() {
+    requestRef.current += 1;
+    fileRef.current = null;
+    setFileName("");
+    setIsPdf(false);
+    setStaged(null);
+    setPageCount(null);
+    setShowPageRange(false);
+    setExtractError(null);
+    setExtracting(false);
+  }
+
+  function discardRecovery() {
+    const fresh = resetClaimIntakeForAnother({ assignedUserId: defaultAssignedUserId, state: defaultState });
+    remember(fresh.values);
+    editedRef.current = [];
+    setTouched([]);
+    setFilledKeys([]);
+    setEditedKeys([]);
+    setExtraction(null);
+    setStaged(null);
+    setExtractionStorePath("");
+    setPageRange("");
+    setPageCount(null);
+    setShowPageRange(false);
+    setFileName("");
+    setIsPdf(false);
+    setExtractError(null);
+    setSubmitted(false);
+    setRecoveryNotice(false);
+    setSavedClaim(null);
+    setCompanyOpen(false);
+    setUnitOpen(false);
+    fileRef.current = null;
+    window.sessionStorage.removeItem(recoveryKey);
+  }
+
+  function prepareSubmit(_form: HTMLFormElement, event: FormEvent<HTMLFormElement>) {
+    const submitter = event.nativeEvent instanceof SubmitEvent ? event.nativeEvent.submitter : null;
+    const intent = submitter instanceof HTMLButtonElement && submitter.value === "add-another" ? "add-another" : "save";
+    const validation = validateClaimIntakeSubmission(valuesRef.current);
+    if (!validation.ok) {
+      setSubmitted(true);
+      setSummaryFocus((current) => current + 1);
+      for (const key of Object.keys(validation.errors)) {
+        trackClaimIntakeEvent("claim_validation_failed", { attempt_id: attemptId(), field_key: key, stage: "client" });
+      }
+      return false;
+    }
+    setSubmitted(false);
+    window.sessionStorage.removeItem(recoveryKey);
+    return buildClaimIntakeFormData({
+      values: valuesRef.current,
+      intent,
+      staged,
+      extraction,
+      extractionStorePath,
+    });
   }
 
   return (
-    <ActionForm action={createClaimWithState} className="grid gap-6">
-      <Card className="grid gap-4">
-        <div>
-          <h2 className="text-base font-semibold text-slate-950">Fill from policy or declarations (optional)</h2>
-          <p className="mt-1 text-sm leading-6 text-slate-600">
-            Drop a declarations page or policy PDF and review the filled fields before saving. This copies printed values into the form. It does not decide coverage.
-          </p>
-        </div>
-        <label
-          onDragOver={(event) => {
-            event.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={onDrop}
-          className={cn(
-            "grid cursor-pointer gap-1 rounded-lg border border-dashed p-5",
-            dragging ? "border-teal-600 bg-teal-50" : "border-slate-300 bg-slate-50",
-          )}
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp"
-            aria-label="Policy or declarations file"
-            className="sr-only"
-            onChange={(event) => {
-              const nextFile = event.target.files?.[0];
-              if (nextFile) void readFile(nextFile);
-            }}
-          />
-          <span className="text-sm font-medium text-slate-950">Drop a declarations PDF or image, or click to choose a file</span>
-          <span className="text-sm leading-6 text-slate-600">PDF or image up to 25 MB. Multi-page PDFs automatically read the first 10 pages.</span>
-        </label>
-        {file ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="text-sm text-slate-600">{file.name}</p>
-            {staged ? (
-              <button
-                type="button"
-                className="text-sm font-medium text-slate-600 underline"
-                onClick={() => {
-                  setFile(null);
-                  setStaged(null);
-                  setPageCount(null);
-                  setShowPageRange(false);
-                  setExtractError(null);
-                  if (fileInputRef.current) fileInputRef.current.value = "";
-                }}
-              >
-                Remove file
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-        {file && isPdfFile(file) && (!extracting || showPageRange) ? (
-          <div className="grid gap-2">
-            {pageCount && pageCount > 10 ? (
-              <p className="text-sm text-slate-600">
-                This PDF has {pageCount} pages. {extraction?.sourcePages ? `Pages ${extraction.sourcePages} were read.` : "The first 10 pages are read automatically."}
-              </p>
-            ) : null}
-            <button
-              type="button"
-              className="w-fit text-sm font-medium text-slate-600 underline"
-              onClick={() => setShowPageRange((current) => !current)}
-            >
-              Scan different pages
-            </button>
-            {showPageRange ? (
-              <div className="flex flex-wrap items-end gap-3">
-                <div className="w-full max-w-xs">
-                  <Field label="Pages to scan" hint="Up to 10 pages at a time, such as 1-4 or 11-20.">
-                    <input
-                      value={pageRange}
-                      onChange={(event) => setPageRange(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") event.preventDefault();
-                      }}
-                      className={inputClassName}
-                      placeholder="11-20"
-                      aria-label="Pages to scan"
-                    />
-                  </Field>
-                </div>
-                <button
-                  type="button"
-                  disabled={extracting}
-                  onClick={() => void readFile(file, pageRange)}
-                  className="inline-flex h-9 items-center justify-center rounded-md border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {extracting ? "Reading policy…" : "Scan these pages"}
-                </button>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-        {extracting ? <p className="text-sm text-slate-600">Reading the policy. You can still edit the form, and saving stays paused until this finishes.</p> : null}
-        {extractError ? (
-          <div role="alert" className="rounded-md border border-rose-200 bg-rose-50 p-3 text-sm leading-6 text-rose-900">
-            {extractError}
-          </div>
-        ) : null}
-        {filledKeys.length > 0 ? (
-          <p className="text-sm leading-6 text-amber-900">Highlighted fields were filled from the policy. Anything you already typed was left as-is. Review and edit before saving.</p>
-        ) : null}
-        <PolicyExtractionNote extraction={extraction} />
-        <input type="hidden" name="policyUploadPath" value={staged?.filePath ?? ""} />
-        <input type="hidden" name="policyUploadFileName" value={staged?.fileName ?? ""} />
-        <input type="hidden" name="policyUploadMimeType" value={staged?.mimeType ?? ""} />
-        <input type="hidden" name="policyUploadSizeBytes" value={staged ? String(staged.sizeBytes) : ""} />
-        <input type="hidden" name="policyExtractionJson" value={extraction ? JSON.stringify(extraction) : ""} />
-        <input type="hidden" name="policyExtractionStorePath" value={extractionStorePath} />
-      </Card>
-
-      <Card className="grid gap-4">
-        <h2 className="text-base font-semibold text-slate-950">Client</h2>
-        <p className="text-sm leading-6 text-slate-600">Add the policyholder or main contact for the claim. Put an LLC, trust, or estate in Company instead of splitting it into first and last name.</p>
-        <div className="grid gap-4 md:grid-cols-2">
-          <NamedInsuredHint filledKeys={filledKeys} />
-          <TextField name="firstName" label="First name" required values={values} filledKeys={filledKeys} onChange={updateValue} />
-          <TextField name="lastName" label="Last name" required values={values} filledKeys={filledKeys} onChange={updateValue} />
-          <TextField name="company" label="Company" hint="Optional. Use this for an LLC, trust, or estate." values={values} filledKeys={filledKeys} onChange={updateValue} />
-          <TextField name="email" label="Email" hint="Optional. Useful for summaries and document requests." type="email" values={values} filledKeys={filledKeys} onChange={updateValue} />
-          <TextField name="phone" label="Phone" hint="Optional. Add the best call or text number when known." values={values} filledKeys={filledKeys} onChange={updateValue} />
-        </div>
-      </Card>
-
-      <Card className="grid gap-4">
-        <h2 className="text-base font-semibold text-slate-950">Property</h2>
-        <p className="text-sm leading-6 text-slate-600">Use the damaged property address, not the mailing address unless they are the same.</p>
-        <div className="grid gap-4 md:grid-cols-2">
-          <TextField name="address1" label="Address" required values={values} filledKeys={filledKeys} onChange={updateValue} />
-          <TextField name="address2" label="Apt, suite, or unit" values={values} filledKeys={filledKeys} onChange={updateValue} />
-          <TextField name="city" label="City" required values={values} filledKeys={filledKeys} onChange={updateValue} />
-          <TextField name="state" label="State" required values={values} filledKeys={filledKeys} onChange={updateValue} />
-          <TextField name="postalCode" label="ZIP" required values={values} filledKeys={filledKeys} onChange={updateValue} />
-        </div>
-      </Card>
-
-      <Card className="grid gap-4">
-        <h2 className="text-base font-semibold text-slate-950">Claim details</h2>
-        <p className="text-sm leading-6 text-slate-600">It is okay to save the claim before every carrier field is known. Use Next step to keep the next office action visible.</p>
-        <div className="grid gap-4 md:grid-cols-2">
-          <TextField name="carrierName" label="Carrier" hint="Optional. The insurance company, not the agent." values={values} filledKeys={filledKeys} onChange={updateValue} />
-          <TextField name="policyNumber" label="Policy number" hint="Optional until the policy is collected." values={values} filledKeys={filledKeys} onChange={updateValue} />
-          <TextField name="claimNumber" label="Carrier claim number" hint="Optional until the carrier assigns one." values={values} filledKeys={filledKeys} onChange={updateValue} />
-          <TextField name="lossType" label="Loss type" hint="Example: Water damage, wind / roof leak, fire smoke damage." required values={values} filledKeys={filledKeys} onChange={updateValue} />
-          <TextField name="dateOfLoss" label="Date of loss" hint="Optional if still being confirmed." type="date" values={values} filledKeys={filledKeys} onChange={updateValue} />
-          <TextField name="reportedDate" label="Reported date" hint="When the claim was reported to the carrier." type="date" values={values} filledKeys={filledKeys} onChange={updateValue} />
-          <TextField name="inspectionDate" label="Inspection date" hint="Leave blank until scheduled or completed." type="date" values={values} filledKeys={filledKeys} onChange={updateValue} />
-          <TextField name="deadlineDate" label="Deadline" hint="Use the next known claim deadline or carrier follow-up date." type="date" values={values} filledKeys={filledKeys} onChange={updateValue} />
-          <Field label="Status" hint="Choose the closest current claim stage.">
-            <select name="status" value={values.status ?? "NEW"} onChange={(event) => updateValue("status", event.target.value)} className={selectClassName}>
-              {claimStatusOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          </Field>
-          <Field label="Assigned adjuster" hint="Choose who owns the claim work right now.">
-            <select name="assignedUserId" value={values.assignedUserId ?? ""} onChange={(event) => updateValue("assignedUserId", event.target.value)} className={selectClassName}>
-              <option value="">Unassigned</option>
-              {users.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}
-            </select>
-          </Field>
-        </div>
-        <TextField name="nextStep" label="Next step" hint="One plain action, like call carrier, request policy, schedule inspection, or send estimate." values={values} filledKeys={filledKeys} onChange={updateValue} />
-        <Field label="Notes" hint="Add the short claim story, important contacts, or office reminders.">
-          <textarea name="notes" value={values.notes ?? ""} onChange={(event) => updateValue("notes", event.target.value)} className={textareaClassName} />
-        </Field>
-      </Card>
-
-      <Card className="grid gap-4">
-        <div>
-          <h2 className="text-base font-semibold text-slate-950">Policy limits and deductibles</h2>
-          <p className="mt-1 text-sm leading-6 text-slate-600">Leave a dollar field blank when the page says excluded, included, or not found. Keep percentage deductibles as percents.</p>
-        </div>
-        <PolicyFields values={values} filledKeys={filledKeys} controlled onChange={updateValue} />
-      </Card>
-
-      <div className="flex justify-end">
-        <SubmitButton disabled={extracting}>{extracting ? "Reading policy…" : "Save claim and open overview"}</SubmitButton>
-      </div>
+    <ActionForm action={createClaimWithState} className="grid gap-6" hideAlert prepareSubmit={prepareSubmit}>
+      <IntakeFormBody
+        defaults={defaults}
+        users={users}
+        values={values}
+        touched={touched}
+        filledKeys={filledKeys}
+        showAll={showAll}
+        openSections={openSections}
+        companyOpen={companyOpen}
+        unitOpen={unitOpen}
+        pageRange={pageRange}
+        pageCount={pageCount}
+        showPageRange={showPageRange}
+        fileName={fileName}
+        isPdf={isPdf}
+        staged={staged}
+        extraction={extraction}
+        extracting={extracting}
+        extractError={extractError}
+        submitted={submitted}
+        summaryFocus={summaryFocus}
+        recoveryNotice={recoveryNotice}
+        savedClaim={savedClaim}
+        onValue={updateValue}
+        onBlur={blurField}
+        onToggleSection={toggleSection}
+        onToggleShowAll={toggleShowAll}
+        onOpenCompany={() => setCompanyOpen(true)}
+        onOpenUnit={() => setUnitOpen(true)}
+        onChooseFile={(file) => void readFile(file)}
+        onRemoveFile={removeFile}
+        onTogglePageRange={() => setShowPageRange((current) => !current)}
+        onPageRange={setPageRange}
+        onScanPages={() => {
+          if (fileRef.current) void readFile(fileRef.current, pageRange);
+          else setExtractError("Choose the file again to scan different pages.");
+        }}
+        onRetry={() => {
+          if (fileRef.current) void readFile(fileRef.current, pageRange);
+        }}
+        onDiscardRecovery={discardRecovery}
+        onReveal={revealField}
+        onAddAnother={(path) => {
+          const fresh = resetClaimIntakeForAnother({ assignedUserId: defaultAssignedUserId, state: defaultState });
+          remember(fresh.values);
+          editedRef.current = [];
+          setTouched([]);
+          setFilledKeys([]);
+          setEditedKeys([]);
+          setExtraction(null);
+          setStaged(null);
+          setExtractionStorePath("");
+          setPageRange("");
+          setPageCount(null);
+          setShowPageRange(false);
+          setFileName("");
+          setIsPdf(false);
+          setExtractError(null);
+          setSubmitted(false);
+          setRecoveryNotice(false);
+          setCompanyOpen(false);
+          setUnitOpen(false);
+          if (!showAll) setOpenSections(closedSections);
+          fileRef.current = null;
+          attemptRef.current = "";
+          startedRef.current = false;
+          setSavedClaim({ path });
+          window.sessionStorage.removeItem(recoveryKey);
+          trackClaimIntakeEvent("claim_intake_saved", { attempt_id: attemptId(), intent: "add-another" });
+        }}
+        onServerErrors={(errors) => {
+          setSubmitted(true);
+          setSummaryFocus((current) => current + 1);
+          for (const key of Object.keys(errors)) {
+            trackClaimIntakeEvent("claim_validation_failed", { attempt_id: attemptId(), field_key: key, stage: "server" });
+          }
+          writeSnapshot();
+        }}
+      />
     </ActionForm>
   );
 }
 
-function isPdfFile(file: File) {
-  return file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
-}
-
-function TextField({
-  name,
-  label,
-  hint,
-  required = false,
-  type = "text",
-  values,
-  filledKeys,
-  onChange,
-}: {
-  name: string;
-  label: string;
-  hint?: string;
-  required?: boolean;
-  type?: string;
-  values: Record<string, string>;
+function IntakeFormBody(props: {
+  defaults: ClaimIntakeValues;
+  users: { id: string; name: string }[];
+  values: ClaimIntakeValues;
+  touched: string[];
   filledKeys: string[];
-  onChange: (name: string, value: string) => void;
+  showAll: boolean;
+  openSections: Record<OptionalClaimIntakeSectionId, boolean>;
+  companyOpen: boolean;
+  unitOpen: boolean;
+  pageRange: string;
+  pageCount: number | null;
+  showPageRange: boolean;
+  fileName: string;
+  isPdf: boolean;
+  staged: StagedPolicyFile | null;
+  extraction: PolicyExtractionClient | null;
+  extracting: boolean;
+  extractError: string | null;
+  submitted: boolean;
+  summaryFocus: number;
+  recoveryNotice: boolean;
+  savedClaim: { path: string } | null;
+  onValue: (name: string, value: string) => void;
+  onBlur: (name: string) => void;
+  onToggleSection: (section: OptionalClaimIntakeSectionId) => void;
+  onToggleShowAll: () => void;
+  onOpenCompany: () => void;
+  onOpenUnit: () => void;
+  onChooseFile: (file: File) => void;
+  onRemoveFile: () => void;
+  onTogglePageRange: () => void;
+  onPageRange: (value: string) => void;
+  onScanPages: () => void;
+  onRetry: () => void;
+  onDiscardRecovery: () => void;
+  onReveal: (key: string) => void;
+  onAddAnother: (path: string) => void;
+  onServerErrors: (errors: Record<string, string>) => void;
 }) {
+  const { onAddAnother, onServerErrors, values, filledKeys, extraction, submitted } = props;
+  const actionState = useActionFormState();
+  const pending = useActionFormPending();
+  const validation = validateClaimIntakeSubmission(values);
+  const serverErrors = pending ? {} : actionState.fieldErrors ?? {};
+  const errors = { ...validation.errors };
+  for (const [key, message] of Object.entries(serverErrors)) {
+    if (key === "policyUploadPath" || errors[key]) errors[key] = message ?? errors[key];
+  }
+  const review = buildPolicyReview(extraction, filledKeys, values);
+  const summaryMessage = submitted && Object.keys(errors).length > 0
+    ? actionState.message || claimIntakeFailureMessage(errors, validation.policyErrors)
+    : null;
+  const [handledClaimId, setHandledClaimId] = useState("");
+  const [reportedServerKey, setReportedServerKey] = useState("");
+  const serverKey = JSON.stringify(actionState.fieldErrors ?? {});
+
+  useEffect(() => {
+    const result = actionState.intakeResult;
+    if (!result || result.intent !== "add-another" || result.claimId === handledClaimId) return;
+    // Apply the confirmed save once, then clear claim-specific state.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setHandledClaimId(result.claimId);
+    onAddAnother(result.claimPath);
+  }, [actionState.intakeResult, handledClaimId, onAddAnother]);
+
+  useEffect(() => {
+    const server = actionState.fieldErrors;
+    if (!server || Object.keys(server).length === 0 || serverKey === reportedServerKey) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setReportedServerKey(serverKey);
+    onServerErrors(server);
+  }, [actionState.fieldErrors, onServerErrors, reportedServerKey, serverKey]);
+
   return (
-    <Field label={label} hint={hint} required={required}>
-      <input
-        name={name}
-        type={type}
-        required={required}
-        autoComplete="off"
-        value={values[name] ?? ""}
-        onChange={(event: ChangeEvent<HTMLInputElement>) => onChange(name, event.target.value)}
-        className={cn(inputClassName, filledKeys.includes(name) && "border-amber-400 bg-amber-50")}
-      />
-      <FieldError name={name} />
-    </Field>
+    <ClaimIntakeView
+      values={props.values}
+      defaults={props.defaults}
+      users={props.users}
+      filledKeys={props.filledKeys}
+      review={review}
+      extraction={props.extraction}
+      errors={errors}
+      submitted={props.submitted}
+      touched={props.touched}
+      showAll={props.showAll}
+      openSections={props.openSections}
+      companyOpen={props.companyOpen}
+      unitOpen={props.unitOpen}
+      extracting={props.extracting}
+      extractError={props.extractError}
+      fileName={props.fileName}
+      hasStagedFile={Boolean(props.staged)}
+      isPdf={props.isPdf}
+      pageRange={props.pageRange}
+      showPageRange={props.showPageRange}
+      pageCount={props.pageCount}
+      pending={pending}
+      recoveryNotice={props.recoveryNotice}
+      savedClaim={props.savedClaim}
+      summaryMessage={summaryMessage}
+      summaryFocus={props.summaryFocus}
+      onValue={props.onValue}
+      onBlur={props.onBlur}
+      onToggleSection={props.onToggleSection}
+      onToggleShowAll={props.onToggleShowAll}
+      onOpenCompany={props.onOpenCompany}
+      onOpenUnit={props.onOpenUnit}
+      onChooseFile={props.onChooseFile}
+      onRemoveFile={props.onRemoveFile}
+      onTogglePageRange={props.onTogglePageRange}
+      onPageRange={props.onPageRange}
+      onScanPages={props.onScanPages}
+      onRetry={props.onRetry}
+      onDiscardRecovery={props.onDiscardRecovery}
+      onReveal={props.onReveal}
+    />
   );
 }

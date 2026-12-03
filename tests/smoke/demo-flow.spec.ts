@@ -63,13 +63,16 @@ async function createDirectClaim(page: Page, suffix: string) {
   await page.locator('input[name="lastName"]').fill(lastName);
   await page.locator('input[name="address1"]').fill(`${suffix.slice(-4)} Validation Avenue`);
   await page.locator('input[name="city"]').fill("Clearwater");
+  await page.locator('select[name="state"]').selectOption("FL");
   await page.locator('input[name="postalCode"]').fill("33756");
+  await page.getByRole("button", { name: "Carrier and policy numbers" }).click();
   await page.locator('input[name="carrierName"]').fill("Smoke Test Insurance");
   await page.locator('input[name="lossType"]').fill("Wind roof leak");
   await page.locator('input[name="dateOfLoss"]').fill(dateInput(-6));
+  await page.getByRole("button", { name: "Other dates" }).click();
   await page.locator('input[name="deadlineDate"]').fill(dateInput(14));
   await page.locator('input[name="nextStep"]').fill("Call carrier for desk adjuster assignment.");
-  await page.getByRole("button", { name: "Save claim and open overview" }).click();
+  await page.getByRole("button", { name: "Save claim", exact: true }).click();
 
   await expect(page).toHaveURL(/\/claims\/.+notice=claim-created/);
   await expect(page.getByText("Claim saved", { exact: true })).toBeVisible();
@@ -364,7 +367,7 @@ test("friendly validation appears for missing lead, claim, invoice, and payment 
   await expect(page.getByText("Add a short loss type like water damage or roof leak.")).toBeVisible();
 
   await page.goto("/claims/new");
-  await page.getByRole("button", { name: "Save claim and open overview" }).click();
+  await page.getByRole("button", { name: "Save claim", exact: true }).click();
   await expect(page).toHaveURL(/\/claims\/new$/);
   await expect(page.getByText("Add the client name, damaged property address, and loss type before saving this claim.")).toBeVisible();
   await expect(page.getByText("Add the damaged property address.")).toBeVisible();
